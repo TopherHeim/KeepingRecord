@@ -5,13 +5,14 @@ import { User } from '../types';
 interface LoginModalProps {
     onClose: () => void;
     onLogin: (user: User) => void;
+    initialSignUp?: boolean;
 }
 
-const LoginModal: React.FC<LoginModalProps> = ({ onClose, onLogin }) => {
+const LoginModal: React.FC<LoginModalProps> = ({ onClose, onLogin, initialSignUp = false }) => {
     const [username, setUsername] = useState('');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [isSignUp, setIsSignUp] = useState(false);
+    const [isSignUp, setIsSignUp] = useState(initialSignUp);
     const [error, setError] = useState<string | null>(null);
     const [info, setInfo] = useState<string | null>(null);
     const [loading, setLoading] = useState(false);
