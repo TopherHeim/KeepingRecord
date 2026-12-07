@@ -33,12 +33,50 @@ function originAllowed(event) {
     return true; // no headers — same-origin GET or non-browser client
 }
 
+// Same loose comparison as services/albumKey.ts
+function normalizeName(s) {
+    const cleaned = s.toLowerCase().replace(/&/g, ' and ').normalize('NFD')
+        .replace(/[̀-ͯ]/g, '').normalize('NFC')
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+    return cleaned || s.toLowerCase().trim();
+}
+
+// Tracklist of the master release whose title matches exactly — searches are
+// fuzzy, and a remix album's tracklist would be worse than none
+async function findTracks(artist, album, headers) {
+    const searchUrl = `https://api.discogs.com/database/search?type=master&artist=${encodeURIComponent(artist)}&release_title=${encodeURIComponent(album)}`;
+    const search = await fetch(searchUrl, { headers });
+    if (!search.ok) throw new Error(`Discogs search failed: ${search.status}`);
+
+    const wanted = normalizeName(album);
+    // Search results are titled "Artist - Album"
+    const exact = ((await search.json()).results || []).filter(r =>
+        normalizeName((r.title || '').slice((r.title || '').indexOf(' - ') + 3)) === wanted
+    );
+    // Several releases can share a title (reissue compilations, singles), so
+    // take the original album, and among those the one most people own
+    const score = r => {
+        const format = r.format || [];
+        const isAlbum = format.includes('Album') && !format.includes('Compilation');
+        return (isAlbum ? 1e9 : 0) + (r.community?.have || 0);
+    };
+    const match = exact.sort((a, b) => score(b) - score(a))[0];
+    if (!match) return [];
+
+    const master = await fetch(`https://api.discogs.com/masters/${match.id}`, { headers });
+    if (!master.ok) throw new Error(`Discogs master failed: ${master.status}`);
+
+    return ((await master.json()).tracklist || [])
+        .filter(t => t.type_ === 'track')
+        .map(t => ({ position: t.position || '', title: t.title, duration: t.duration || '' }));
+}
+
 exports.handler = async (event) => {
     if (!originAllowed(event)) {
         return { statusCode: 403, body: JSON.stringify({ error: 'Forbidden' }) };
     }
 
-    const { q, barcode, artist, album } = event.queryStringParameters || {};
+    const { q, barcode, artist, album, tracklist } = event.queryStringParameters || {};
     const token = process.env.DISCOGS_TOKEN;
     const headers = {
         'Authorization': `Discogs token=${token}`,
@@ -46,6 +84,23 @@ exports.handler = async (event) => {
     };
 
     try {
+        if (tracklist) {
+            if (!artist || !album) {
+                return { statusCode: 400, body: JSON.stringify({ error: 'artist and album are required' }) };
+            }
+            const tracks = await findTracks(artist, album, headers);
+            return {
+                statusCode: 200,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Access-Control-Allow-Origin': '*',
+                    // Tracklists don't change — spare the Discogs rate limit
+                    'Cache-Control': 'public, max-age=86400',
+                },
+                body: JSON.stringify({ tracks }),
+            };
+        }
+
         let url;
         if (barcode) {
             // barcode is a dedicated search param per the docs — far more
