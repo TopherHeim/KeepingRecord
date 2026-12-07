@@ -24,6 +24,7 @@ import SettingsScreen from './components/SettingsScreen';
 import ShareSheet from './components/ShareSheet';
 import ResetPasswordModal from './components/ResetPasswordModal';
 import DiscogsImportModal from './components/DiscogsImportModal';
+import VisitorBanner from './components/VisitorBanner';
 
 
 export const App: React.FC = () => {
@@ -36,6 +37,7 @@ export const App: React.FC = () => {
     const [isLoggedIn, setIsLoggedIn] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
     const [showLoginModal, setShowLoginModal] = useState(false);
+    const [loginStartsOnSignUp, setLoginStartsOnSignUp] = useState(false);
     const [exploreUsers, setExploreUsers] = useState<User[]>([]);
     const [viewingUserId, setViewingUserId] = useState<string | null>(null);
     const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -739,6 +741,16 @@ export const App: React.FC = () => {
                         </div>
                     ) : (
                         <>
+                            {activeTab === Tab.TILES && authReady && !isLoggedIn && (
+                                <VisitorBanner
+                                    onSignUp={() => {
+                                        setLoginStartsOnSignUp(true);
+                                        setShowLoginModal(true);
+                                        requestMotionPermission();
+                                    }}
+                                />
+                            )}
+
                             {activeTab === Tab.TILES && (
                                 <TileView
                                     records={collectionRecords}
@@ -909,7 +921,11 @@ export const App: React.FC = () => {
 
             {showLoginModal && (
                 <LoginModal
-                    onClose={() => setShowLoginModal(false)}
+                    initialSignUp={loginStartsOnSignUp}
+                    onClose={() => {
+                        setShowLoginModal(false);
+                        setLoginStartsOnSignUp(false);
+                    }}
                     onLogin={(user) => {
                         setUserId(user.id);
                         setIsLoggedIn(true);
