@@ -37,7 +37,7 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 ├── services/                # Client-side services (Discogs, Gemini, spine color, API base)
 ├── Hooks/                   # Custom React hooks
 ├── netlify/functions/       # Serverless functions
-│   ├── discogs-proxy.js     #   Discogs search (keeps the API token server-side)
+│   ├── discogs-proxy.cjs    #   Discogs search (keeps the API token server-side)
 │   ├── image-proxy.ts       #   CORS-safe image proxy for color extraction
 │   ├── gemini.mts           #   AI metadata & recommendations
 │   ├── delete-account.mts   #   Account deletion (needs the service-role key)
