@@ -4,7 +4,7 @@ import Header from './components/Header';
 import TileView from './components/TileView';
 import StatsView from './components/StatsView';
 import AddRecordModal from './components/AddRecordModal';
-import NowPlayingModal from './components/NowPlayingModal';
+import RecordModal from './components/RecordModal';
 import DiscoveryCrate from './components/DiscoveryCrate';
 import Toast from './components/Toast';
 import ConfirmModal from './components/ConfirmModal';
@@ -639,7 +639,8 @@ export const App: React.FC = () => {
     const lastAccRef = useRef({ x: 0, y: 0, z: 0 });
 
     useEffect(() => {
-        if (motionPermission !== 'granted' || collectionRecords.length === 0 || !shakeEnabled) return;
+        // Not while a record is open — a bump would swap it out mid-review
+        if (motionPermission !== 'granted' || collectionRecords.length === 0 || !shakeEnabled || playingRecord) return;
 
         const THRESHOLD = 25;
         const COOLDOWN = 2000;
@@ -668,7 +669,7 @@ export const App: React.FC = () => {
 
         window.addEventListener('devicemotion', handleMotion);
         return () => window.removeEventListener('devicemotion', handleMotion);
-    }, [motionPermission, collectionRecords, shakeEnabled]);
+    }, [motionPermission, collectionRecords, shakeEnabled, playingRecord]);
 
     // IDLE SHOWCASE TIMER
     const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -876,10 +877,18 @@ export const App: React.FC = () => {
                 defaultStatus={activeTab === Tab.WISHLIST ? 'wishlist' : 'collection'}
             />
 
-            <NowPlayingModal
-                album={playingRecord}
-                onClose={() => setPlayingRecord(null)}
-            />
+            {playingRecord && (
+                <RecordModal
+                    key={playingRecord.id}
+                    album={playingRecord}
+                    userId={userId}
+                    onClose={() => setPlayingRecord(null)}
+                    onLoginClick={() => {
+                        setPlayingRecord(null);
+                        setShowLoginModal(true);
+                    }}
+                />
+            )}
 
             {isScannerOpen && (
                 <BarcodeScanner

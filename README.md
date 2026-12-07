@@ -10,6 +10,7 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 - **Discogs import** — migrate your whole collection at once from Discogs' CSV export, with duplicates skipped and cover art backfilled automatically
 - **Barcode scanning** — native `BarcodeDetector` API with a Quagga fallback; looks up releases on Discogs by UPC/EAN
 - **Automatic metadata** — cover art, artist/title canonicalization, genre, and year filled in from Discogs and iTunes
+- **Tracklists, ratings & reviews** — open a record to see its tracks, rate it in half stars with a short review, and read what other collectors thought
 - **Spine colors** — each record's dominant spine color is extracted from its cover art and used throughout the UI
 - **AI recommendations** — Gemini suggests new records based on what you already own
 - **Stats** — charts breaking down your collection by genre, decade, and more
@@ -91,7 +92,7 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 
 ## Supabase setup
 
-The app expects four tables: `albums`, `vault_users`, `follows`, and `keep_alive`.
+The app expects five tables: `albums`, `vault_users`, `follows`, `reviews`, and `keep_alive`.
 
 ```sql
 create table public.albums (
@@ -131,11 +132,24 @@ create table public.follows (
   check (follower_id <> followee_id)
 );
 
+create table public.reviews (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.vault_users(id) on delete cascade,
+  album_key text not null,            -- normalized "artist|title" (services/albumKey.ts)
+  rating numeric(2,1) not null check (rating between 0.5 and 5 and rating * 2 = trunc(rating * 2)),
+  body text check (char_length(body) <= 500),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, album_key)
+);
+
 create table public.keep_alive (
   id integer primary key default 1,
   last_ping timestamptz default now()
 );
 ```
+
+`reviews` needs RLS policies letting anyone select, and users insert, update, and delete only rows where `auth.uid() = user_id`.
 
 `follows` needs RLS policies so users can only select, insert, and delete rows where `auth.uid() = follower_id`.
 
