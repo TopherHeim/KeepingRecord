@@ -21,6 +21,7 @@
     "html5-qrcode": "^2.3.8",
     "lucide-react": "^0.561.0",
     "node-fetch": "^2.7.0",
+    "obscenity": "^0.4.6",
     "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "recharts": "^3.6.0",

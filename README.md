@@ -42,6 +42,8 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 │   ├── image-proxy.ts       #   CORS-safe image proxy for color extraction
 │   ├── gemini.mts           #   AI metadata & recommendations
 │   ├── delete-account.mts   #   Account deletion (needs the service-role key)
+│   ├── save-review.mts      #   Saves reviews: language check, speed limit, bans (needs the service-role key)
+│   ├── set-username.mts     #   Creates/renames profiles after a language check (needs the service-role key)
 │   └── keep-alive.mts       #   Scheduled daily ping so Supabase stays active
 ├── ios/                     # Capacitor iOS project
 └── public/                  # Static assets & PWA manifest
@@ -86,13 +88,13 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
    | `VITE_DEFAULT_USER_ID` | frontend | Collection shown to logged-out visitors |
    | `DISCOGS_TOKEN` | discogs-proxy | Discogs personal access token |
    | `GEMINI_API_KEY` | gemini | Google Gemini API key |
-   | `SUPABASE_SERVICE_ROLE_KEY` | delete-account | Supabase service-role key (server-side only — never expose it with a `VITE_` prefix) |
+   | `SUPABASE_SERVICE_ROLE_KEY` | delete-account, save-review, set-username | Supabase service-role key (server-side only — never expose it with a `VITE_` prefix) |
 
 4. Deploy. The `keep-alive` scheduled function starts running daily once the site is published — check **Logs → Functions** to confirm.
 
 ## Supabase setup
 
-The app expects five tables: `albums`, `vault_users`, `follows`, `reviews`, and `keep_alive`.
+The app expects eight tables: `albums`, `vault_users`, `follows`, `reviews`, `review_reports`, `review_bans`, `review_attempts`, and `keep_alive`.
 
 ```sql
 create table public.albums (
@@ -138,10 +140,37 @@ create table public.reviews (
   album_key text not null,            -- normalized "artist|title" (services/albumKey.ts)
   rating numeric(2,1) not null check (rating between 0.5 and 5 and rating * 2 = trunc(rating * 2)),
   body text check (char_length(body) <= 500),
+  hidden boolean not null default false,  -- set when 3 people report it
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id, album_key)
 );
+
+create table public.review_reports (
+  id uuid primary key default gen_random_uuid(),
+  review_id uuid not null references public.reviews(id) on delete cascade,
+  reporter_id uuid not null references public.vault_users(id) on delete cascade,
+  reason text not null check (reason in ('hateful', 'spam', 'other')),
+  created_at timestamptz not null default now(),
+  unique (review_id, reporter_id)
+);
+
+-- Server-only: RLS on, no policies, no grants (the functions use the service role)
+create table public.review_bans (
+  user_id uuid primary key references public.vault_users(id) on delete cascade,
+  banned_until timestamptz,           -- null = for good
+  reason text,
+  times_banned int not null default 1,
+  created_at timestamptz not null default now()
+);
+
+create table public.review_attempts (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.vault_users(id) on delete cascade,
+  blocked boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index review_attempts_user_time_idx on public.review_attempts (user_id, created_at desc);
 
 create table public.keep_alive (
   id integer primary key default 1,
@@ -149,7 +178,13 @@ create table public.keep_alive (
 );
 ```
 
-`reviews` needs RLS policies letting anyone select, and users insert, update, and delete only rows where `auth.uid() = user_id`.
+`reviews` needs RLS policies letting anyone select rows where `not hidden` (authors also see their own hidden rows) and users delete only their own. Users get no insert or update grant: reviews are written by the `save-review` function with the service-role key, which runs the language filter in `services/languageFilter.ts`, the speed limit (10 saves per 10 minutes) and the ban check first.
+
+`vault_users` is written the same way for usernames: sign-up and renames go through the `set-username` function. Users keep update access to every column except `username` and `is_sample` (`grant update (avatar_icon, is_public, pref_showcase, pref_shake, pref_opening_tab, pref_idle_delay)`), and have no insert grant.
+
+`review_reports` needs RLS policies letting users insert a report as themselves (never against their own review) and select only their own reports. An `after insert` trigger sets `reviews.hidden` once three different people have reported a review. To review reports, query `review_reports` in the Supabase dashboard; to restore a review, set `hidden = false`.
+
+**Bans.** Three rejected reviews within an hour ban the author from reviewing for 1 day, then 7 days, then for good (a permanent ban also hides everything they posted). A second review hidden by reports does the same. `ban_from_reviews(user_id, reason)` does the banning and is callable only by the service role. To ban someone by hand: `select public.ban_from_reviews('<user id>', 'reason')` repeated, or `insert into review_bans (user_id, banned_until, reason) values ('<user id>', null, 'reason')` for a permanent ban plus `update reviews set hidden = true where user_id = '<user id>'`. To lift one: `delete from review_bans where user_id = '<user id>'`.
 
 `follows` needs RLS policies so users can only select, insert, and delete rows where `auth.uid() = follower_id`.
 
