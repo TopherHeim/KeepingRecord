@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { User } from '../types';
+import { claimUsername, isUsernameBlocked } from '../services/username';
 
 interface LoginModalProps {
     onClose: () => void;
@@ -26,6 +27,14 @@ const LoginModal: React.FC<LoginModalProps> = ({ onClose, onLogin, initialSignUp
             const name = username.trim();
             if (!/^[a-zA-Z0-9_]{3,20}$/.test(name)) {
                 setError('Username must be 3–20 characters — letters, numbers, and _ only.');
+                setLoading(false);
+                return;
+            }
+
+            // Catch a name we don't allow before anything is created (the
+            // server checks again when the profile is saved)
+            if (await isUsernameBlocked(name)) {
+                setError("That username isn't allowed. Please choose another.");
                 setLoading(false);
                 return;
             }
@@ -69,14 +78,13 @@ const LoginModal: React.FC<LoginModalProps> = ({ onClose, onLogin, initialSignUp
             }
 
             if (data.user) {
-                const { error: profileError } = await supabase
-                    .from('vault_users')
-                    .insert([{ id: data.user.id, username: name }]);
+                const result = await claimUsername(name);
 
-                // 23505 = someone grabbed the name between check and insert;
-                // App's profile-ensure on login assigns a fallback name
-                if (profileError && profileError.code !== '23505') {
-                    setError(profileError.message);
+                // 'taken' = someone grabbed the name between check and save,
+                // 'language' = it got past the browser check but not the
+                // server's; either way App's profile-ensure assigns a fallback
+                if (result === 'error' || result === 'invalid') {
+                    setError('Could not create your profile. Please try again.');
                     setLoading(false);
                     return;
                 }

@@ -25,6 +25,7 @@ import ShareSheet from './components/ShareSheet';
 import ResetPasswordModal from './components/ResetPasswordModal';
 import DiscogsImportModal from './components/DiscogsImportModal';
 import VisitorBanner from './components/VisitorBanner';
+import { claimUsername, UsernameResult } from './services/username';
 
 
 export const App: React.FC = () => {
@@ -82,15 +83,24 @@ export const App: React.FC = () => {
         const base = String(authUser.user_metadata?.username || authUser.email?.split('@')[0] || 'collector')
             .replace(/[^a-zA-Z0-9_]/g, '')
             .slice(0, 20) || 'collector';
-        // Second candidate covers a username collision (unique index)
-        for (const candidate of [base, `${base.slice(0, 15)}_${Math.floor(1000 + Math.random() * 9000)}`]) {
-            const { data: created, error } = await supabase
-                .from('vault_users')
-                .insert([{ id: authUser.id, username: candidate }])
-                .select()
-                .single();
-            if (!error) return created;
-            if (error.code !== '23505') break;
+        const digits = () => Math.floor(1000 + Math.random() * 9000);
+        // Second candidate covers a username collision. A name the server
+        // won't allow (an email address can say anything) skips straight to a
+        // neutral one.
+        let skipToNeutral = false;
+        for (const candidate of [base, `${base.slice(0, 15)}_${digits()}`, `collector_${digits()}`]) {
+            if (skipToNeutral && !candidate.startsWith('collector_')) continue;
+            const result = await claimUsername(candidate);
+            if (result === 'ok') {
+                const { data: created } = await supabase
+                    .from('vault_users')
+                    .select('*')
+                    .eq('id', authUser.id)
+                    .maybeSingle();
+                return created;
+            }
+            if (result === 'language' || result === 'invalid') skipToNeutral = true;
+            else if (result !== 'taken') break;
         }
         return null;
     };
@@ -519,24 +529,19 @@ export const App: React.FC = () => {
 
     // 9d. CHANGE USERNAME — returns false on a uniqueness conflict so the
     // settings screen can show "taken" inline
-    const handleChangeUsername = async (newName: string): Promise<boolean> => {
-        if (!userId) return false;
+    const handleChangeUsername = async (newName: string): Promise<UsernameResult> => {
+        if (!userId) return 'error';
 
-        const { error } = await supabase
-            .from('vault_users')
-            .update({ username: newName })
-            .eq('id', userId);
+        const result = await claimUsername(newName);
 
-        if (error) {
-            if (error.code === '23505') return false;
-            toast.error('Failed to update username: ' + error.message);
-            return false;
+        if (result === 'error') {
+            toast.error('Failed to update username. Please try again.');
+        } else if (result === 'ok') {
+            setCurrentUser(prev => prev ? { ...prev, username: newName } : prev);
+            setExploreUsers(prev => prev.map(u => u.id === userId ? { ...u, username: newName } : u));
+            toast.success(`Username changed to ${newName}!`);
         }
-
-        setCurrentUser(prev => prev ? { ...prev, username: newName } : prev);
-        setExploreUsers(prev => prev.map(u => u.id === userId ? { ...u, username: newName } : u));
-        toast.success(`Username changed to ${newName}!`);
-        return true;
+        return result;
     };
 
     // 9e. DELETE ACCOUNT — server-side function wipes records and the auth user

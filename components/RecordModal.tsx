@@ -5,7 +5,10 @@ import StarRating from './StarRating';
 import { albumKey } from '../services/albumKey';
 import { avatarUri } from '../services/avatar';
 import { getTracklist, Track } from '../services/tracklist';
-import { fetchReviews, saveReview, deleteReview, Review, REVIEW_MAX_LENGTH } from '../services/reviews';
+import {
+    fetchReviews, saveReview, deleteReview, reportReview, fetchMyReports,
+    Review, ReportReason, ReviewError, REVIEW_MAX_LENGTH,
+} from '../services/reviews';
 
 interface RecordModalProps {
     album: Album;
@@ -41,7 +44,7 @@ const YourReview: React.FC<YourReviewProps> = ({ saved, onSave, onRemove }) => {
             await action();
         } catch (err) {
             console.error(err);
-            setError(failure);
+            setError(err instanceof ReviewError ? err.message : failure);
         }
         setBusy(false);
     };
@@ -92,6 +95,63 @@ const YourReview: React.FC<YourReviewProps> = ({ saved, onSave, onRemove }) => {
     );
 };
 
+// ─── Reporting someone else's review ──────────────────────────────────────────
+
+const REPORT_REASONS: { reason: ReportReason; label: string }[] = [
+    { reason: 'hateful', label: 'Hateful or abusive' },
+    { reason: 'spam', label: 'Spam' },
+    { reason: 'other', label: 'Something else' },
+];
+
+const ReportReview: React.FC<{ reported: boolean; onReport: (reason: ReportReason) => Promise<void> }> = ({ reported, onReport }) => {
+    const [open, setOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+
+    if (reported) return <span className="text-[11px] text-[#8B5E3C]">Reported. Thanks for letting us know.</span>;
+
+    if (!open) {
+        return (
+            <button type="button" onClick={() => setOpen(true)} className="text-[11px] font-bold text-[#8B5E3C] hover:text-red-700">
+                Report
+            </button>
+        );
+    }
+
+    const choose = async (reason: ReportReason) => {
+        setBusy(true);
+        setError('');
+        try {
+            await onReport(reason);
+        } catch (err) {
+            console.error(err);
+            setError("Couldn't send the report. Please try again.");
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+            <span className="text-[#8B5E3C]">Report as:</span>
+            {REPORT_REASONS.map(({ reason, label }) => (
+                <button
+                    key={reason}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => choose(reason)}
+                    className="font-bold text-[#5e3f28] hover:text-red-700 disabled:opacity-50"
+                >
+                    {label}
+                </button>
+            ))}
+            <button type="button" disabled={busy} onClick={() => setOpen(false)} className="text-[#8B5E3C] hover:underline">
+                Cancel
+            </button>
+            {error && <span role="alert" className="text-red-700">{error}</span>}
+        </div>
+    );
+};
+
 // ─── The modal ────────────────────────────────────────────────────────────────
 
 // Mount with key={album.id} so each record starts with a clean state
@@ -100,6 +160,7 @@ const RecordModal: React.FC<RecordModalProps> = ({ album, userId, onClose, onLog
     const [tracks, setTracks] = useState<Track[] | null>(null); // null = loading
     const [reviews, setReviews] = useState<Review[] | null>(null);
     const [reviewsFailed, setReviewsFailed] = useState(false);
+    const [reported, setReported] = useState<Set<string>>(new Set());
     // A text selection dragged out of the review box must not count as a
     // click on the backdrop
     const pressedBackdrop = useRef(false);
@@ -121,13 +182,16 @@ const RecordModal: React.FC<RecordModalProps> = ({ album, userId, onClose, onLog
 
     const loadReviews = useCallback(async () => {
         try {
-            setReviews(await fetchReviews(key));
+            const found = await fetchReviews(key);
+            setReviews(found);
             setReviewsFailed(false);
+            // Remember which ones this person already reported
+            if (userId) fetchMyReports(found.map(r => r.id)).then(setReported).catch(console.error);
         } catch (err) {
             console.error(err);
             setReviewsFailed(true);
         }
-    }, [key]);
+    }, [key, userId]);
 
     useEffect(() => { loadReviews(); }, [loadReviews]);
 
@@ -242,7 +306,7 @@ const RecordModal: React.FC<RecordModalProps> = ({ album, userId, onClose, onLog
                         {reviews && isOwnRecord && (
                             <YourReview
                                 saved={mine}
-                                onSave={async (rating, body) => { await saveReview(userId!, key, rating, body); await loadReviews(); }}
+                                onSave={async (rating, body) => { await saveReview(key, rating, body); await loadReviews(); }}
                                 onRemove={async () => { await deleteReview(userId!, key); await loadReviews(); }}
                             />
                         )}
@@ -268,6 +332,17 @@ const RecordModal: React.FC<RecordModalProps> = ({ album, userId, onClose, onLog
                                                     <span className="ml-auto"><StarRating value={r.rating} size={13} /></span>
                                                 </div>
                                                 <p className="mt-1.5 text-sm text-[#5e3f28] whitespace-pre-line break-words">{r.body}</p>
+                                                {userId && r.userId !== userId && (
+                                                    <div className="mt-1.5">
+                                                        <ReportReview
+                                                            reported={reported.has(r.id)}
+                                                            onReport={async reason => {
+                                                                await reportReview(r.id, userId, reason);
+                                                                setReported(prev => new Set(prev).add(r.id));
+                                                            }}
+                                                        />
+                                                    </div>
+                                                )}
                                             </li>
                                         ))}
                                     </ul>

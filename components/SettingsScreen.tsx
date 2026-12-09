@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { User, Tab } from '../types';
 import { avatarUri } from '../services/avatar';
+import type { UsernameResult } from '../services/username';
 import Toggle from './Toggle';
 import { ChevronLeft, ChevronRight, Disc, Share2, LogOut, Trash2, Upload } from 'lucide-react';
 
@@ -14,7 +15,7 @@ interface SettingsScreenProps {
     onLogout: () => void;
     onChangePassword: () => void;
     onUpdatePrefs: (patch: Partial<User>) => void;
-    onChangeUsername: (newName: string) => Promise<boolean>;
+    onChangeUsername: (newName: string) => Promise<UsernameResult>;
     onDeleteAccount: () => void;
     onImportDiscogs: () => void;
 }
@@ -85,14 +86,19 @@ const SettingsScreen: React.FC<SettingsScreenProps> = ({
             return;
         }
         setSavingName(true);
-        const ok = await onChangeUsername(name);
+        const result = await onChangeUsername(name);
         setSavingName(false);
-        if (ok) {
+        if (result === 'ok') {
             setEditingName(false);
             setNameError(null);
-        } else {
+        } else if (result === 'taken') {
             setNameError('That username is taken.');
+        } else if (result === 'language') {
+            setNameError("That username isn't allowed. Please choose another.");
+        } else if (result === 'invalid') {
+            setNameError('3–20 characters; letters, numbers, and _ only.');
         }
+        // 'error': App already showed a toast; keep the field open to retry
     };
 
     const maskedEmail = email ? `${email.split('@')[0]}@…` : '—';
