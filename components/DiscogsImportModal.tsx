@@ -6,7 +6,7 @@ import { Upload, FileText, CheckCircle2 } from 'lucide-react';
 interface DiscogsImportModalProps {
     records: Album[];
     userId: string;
-    onClose: () => void;
+    onClose: (refresh: boolean) => void;
     onImported: (count: number) => void;
 }
 
@@ -58,6 +58,7 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
     const [skipped, setSkipped] = useState(0);
     const [importing, setImporting] = useState(false);
     const [progress, setProgress] = useState(0);
+    const [uncertain, setUncertain] = useState(false);
 
     const handleFile = async (file: File) => {
         setError(null);
@@ -121,12 +122,12 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
     };
 
     const runImport = async () => {
-        if (!newRows) return;
+        if (!newRows || importing || uncertain) return;
         setImporting(true);
         setError(null);
 
-        let inserted = 0;
-        for (let i = 0; i < newRows.length; i += CHUNK_SIZE) {
+        let inserted = progress;
+        for (let i = progress; i < newRows.length; i += CHUNK_SIZE) {
             const chunk = newRows.slice(i, i + CHUNK_SIZE).map(r => ({
                 title: r.title,
                 artist: r.artist,
@@ -139,11 +140,20 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
                 cover_url: null,           // backfilled by the cover pipeline
             }));
 
-            const { error: insertError } = await supabase.from('albums').insert(chunk);
-            if (insertError) {
-                setError(`Import stopped after ${inserted} records: ${insertError.message}`);
+            try {
+                const { error, status } = await supabase.from('albums').insert(chunk);
+                // A lost response can mean the write committed. Don't replay it blindly.
+                if (!status || status >= 500) throw new Error(error?.message || 'No confirmation');
+                if (error) {
+                    setError(`Import stopped after ${inserted} records: ${error.message}`);
+                    setImporting(false);
+                    return;
+                }
+            } catch (err) {
+                console.error(err);
+                setUncertain(true);
+                setError('Could not confirm the last batch. Close and check your collection before importing again.');
                 setImporting(false);
-                if (inserted > 0) onImported(inserted);
                 return;
             }
             inserted += chunk.length;
@@ -199,7 +209,10 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
                         <div className="flex items-center gap-2.5 bg-[#e3dcd2] border-2 border-[#5e3f28] rounded-xl p-3.5 my-4">
                             <FileText size={20} className="text-[#8B5E3C] flex-shrink-0" />
                             <div className="text-sm text-[#3e2b1c]">
-                                <p className="font-bold">{newRows.length} record{newRows.length === 1 ? '' : 's'} ready to import</p>
+                                <p className="font-bold">
+                                    {progress > 0 && `${progress} imported · `}
+                                    {newRows.length - progress} {uncertain ? 'unconfirmed or pending' : 'ready to import'}
+                                </p>
                                 {skipped > 0 && (
                                     <p className="text-xs text-[#8B5E3C] mt-0.5">{skipped} already in your collection — skipped</p>
                                 )}
@@ -226,24 +239,24 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
                     </>
                 )}
 
-                {error && <p className="text-red-600 text-sm mt-3 font-semibold">{error}</p>}
+                {error && <p role="alert" className="text-red-600 text-sm mt-3 font-semibold">{error}</p>}
 
                 <div className="flex justify-end gap-2 mt-5">
                     <button
-                        onClick={onClose}
+                        onClick={() => onClose(progress > 0 || uncertain)}
                         disabled={importing}
                         className="px-4 py-2 rounded-lg border-2 border-[#5e3f28] font-bold text-sm text-[#5e3f28] hover:bg-[#e3dcd2] transition-colors disabled:opacity-50"
                     >
-                        Cancel
+                        {progress > 0 || uncertain ? 'Close' : 'Cancel'}
                     </button>
-                    {newRows && (
+                    {newRows && !uncertain && (
                         <button
                             onClick={runImport}
                             disabled={importing}
                             className="px-4 py-2 rounded-lg bg-[#D2691E] hover:bg-[#A0522D] text-white font-bold text-sm border-2 border-[#5e3f28] shadow-[2px_2px_0px_0px_rgba(94,63,40,0.6)] transition-colors flex items-center gap-2 disabled:opacity-60"
                         >
                             <CheckCircle2 size={16} />
-                            {importing ? 'Importing…' : `Import ${newRows.length}`}
+                            {importing ? 'Importing…' : progress ? 'Retry remaining records' : `Import ${newRows.length}`}
                         </button>
                     )}
                 </div>

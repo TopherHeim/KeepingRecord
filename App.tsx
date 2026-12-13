@@ -264,7 +264,7 @@ export const App: React.FC = () => {
 
         if (isDuplicate) {
             toast.error(`"${input.title}" by ${input.artist} is already in your vault!`);
-            return;
+            return false;
         }
 
         const newRecordPayload = {
@@ -282,25 +282,28 @@ export const App: React.FC = () => {
         const { data, error } = await supabase
             .from('albums')
             .insert([newRecordPayload])
-            .select();
+            .select()
+            .single();
 
         if (error) {
             toast.error("Error saving to database: " + error.message);
-        } else if (data) {
+            return false;
+        } else {
             const savedRecord: Album = {
-                id: data[0].id,
-                title: data[0].title,
-                artist: data[0].artist,
-                genre: data[0].genre,
-                year: data[0].year,
-                spineColor: data[0].spine_color,
-                addedAt: data[0].added_at,
-                status: data[0].status,
-                userId: data[0].user_id,
-                coverUrl: data[0].cover_url ?? null,
+                id: data.id,
+                title: data.title,
+                artist: data.artist,
+                genre: data.genre,
+                year: data.year,
+                spineColor: data.spine_color,
+                addedAt: data.added_at,
+                status: data.status,
+                userId: data.user_id,
+                coverUrl: data.cover_url ?? null,
             };
             setRecords(prev => [savedRecord, ...prev]);
             toast.success(`"${savedRecord.title}" added to your vault!`);
+            return true;
         }
     };
 
@@ -319,10 +322,13 @@ export const App: React.FC = () => {
         const { error } = await supabase
             .from('albums')
             .update(payload)
-            .eq('id', id);
+            .eq('id', id)
+            .select('id')
+            .single();
 
         if (error) {
             toast.error("Failed to update record: " + error.message);
+            return false;
         } else {
             setRecords(prev => prev.map(r =>
                 r.id === id
@@ -339,6 +345,7 @@ export const App: React.FC = () => {
                     : r
             ));
             toast.success(`"${input.title}" updated!`);
+            return true;
         }
     };
 
@@ -448,20 +455,21 @@ export const App: React.FC = () => {
             const scannedAlbum: NewAlbumInput = {
                 title,
                 artist,
-                genre: Array.isArray(data.genre) ? data.genre[0] : (data.genre || "Rock"),
+                genre: (Array.isArray(data.genre) ? data.genre[0] : data.genre) || '',
                 year: data.year ? data.year.toString() : "Unknown",
                 spineColor,
-                status: 'collection',
+                status: activeTab === Tab.WISHLIST ? 'wishlist' : 'collection',
                 coverUrl,
             };
 
             await handleAddRecord(scannedAlbum);
-            setIsScannerOpen(false);
         } catch (error) {
             console.error("Scan error:", error);
             toast.error("An error occurred during the scan process.");
+        } finally {
+            setIsScannerOpen(false);
         }
-    }, [records, userId, handleAddRecord, toast]);
+    }, [activeTab, handleAddRecord, toast]);
 
     // 8. FETCH EXPLORE USERS
     const fetchExploreUsers = async () => {
@@ -802,6 +810,7 @@ export const App: React.FC = () => {
                                     onDelete={handleDeleteRecord}
                                     onRecordClick={setPlayingRecord}
                                     onEdit={setEditingRecord}
+                                    onScanClick={() => setIsScannerOpen(true)}
                                     onMoveToCollection={handleMoveToCollection}
                                     title={
                                         viewingUserId && viewingUserId !== userId
@@ -914,11 +923,14 @@ export const App: React.FC = () => {
                 <DiscogsImportModal
                     records={records}
                     userId={userId}
-                    onClose={() => setIsImportOpen(false)}
+                    onClose={(refresh) => {
+                        setIsImportOpen(false);
+                        if (refresh && viewingUserId === userId) fetchRecords(userId);
+                    }}
                     onImported={(count) => {
                         setIsImportOpen(false);
                         toast.success(`Imported ${count} record${count === 1 ? '' : 's'}! Cover art is on its way.`);
-                        fetchRecords(userId);
+                        if (viewingUserId === userId) fetchRecords(userId);
                     }}
                 />
             )}
