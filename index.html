@@ -8,27 +8,47 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="KeepingRecord" />
-    <title>KeepingRecord</title>
-    <meta name="description" content="Catalog your vinyl collection — scan a barcode and the record's on your shelf, with cover art, stats, friend comparisons, and a shareable public shelf." />
+    <title>KeepingRecord – Free Vinyl Collection Tracker &amp; Barcode Scanner</title>
+    <meta name="description" content="Scan barcodes or import your Discogs collection. Track your vinyl records, build a wishlist, compare collections with friends, and share your shelf for free." />
+
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "KeepingRecord",
+        "url": "https://keepingrecord.net/",
+        "description": "Scan barcodes or import your Discogs collection. Track your vinyl records, build a wishlist, compare collections with friends, and share your shelf for free.",
+        "inLanguage": "en"
+      }
+    </script>
 
     <!-- Social link previews (Reddit, Discord, Twitter, iMessage).
          Crawlers don't run JS, so these must be static, with an absolute image URL. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="KeepingRecord" />
     <meta property="og:url" content="https://keepingrecord.net/" />
-    <meta property="og:title" content="KeepingRecord — track your vinyl collection" />
-    <meta property="og:description" content="Scan a barcode and the record's on your shelf. Cover art, collection stats, friend comparisons, and a shareable public shelf." />
+    <meta property="og:title" content="KeepingRecord – Free Vinyl Collection Tracker &amp; Barcode Scanner" />
+    <meta property="og:description" content="Scan barcodes or import your Discogs collection. Track your vinyl records, build a wishlist, compare collections with friends, and share your shelf for free." />
     <meta property="og:image" content="https://keepingrecord.net/og-image.jpg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="KeepingRecord — track your vinyl collection" />
-    <meta name="twitter:description" content="Scan a barcode and the record's on your shelf. Cover art, collection stats, friend comparisons, and a shareable public shelf." />
+    <meta name="twitter:title" content="KeepingRecord – Free Vinyl Collection Tracker &amp; Barcode Scanner" />
+    <meta name="twitter:description" content="Scan barcodes or import your Discogs collection. Track your vinyl records, build a wishlist, compare collections with friends, and share your shelf for free." />
     <meta name="twitter:image" content="https://keepingrecord.net/og-image.jpg" />
     <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <main class="min-h-screen bg-[#d6cbb8] text-[#3e2b1c] p-6">
+        <h1 class="text-2xl font-black">KeepingRecord</h1>
+        <h2 class="mt-6 text-xl font-black">Track your vinyl collection for free</h2>
+        <p class="max-w-xl mt-1">Scan a barcode or import your Discogs collection to get started. Build a wishlist, compare collections with friends, and share your shelf with a link.</p>
+        <noscript>Enable JavaScript to browse records and manage your collection.</noscript>
+      </main>
+    </div>
     <script type="module" src="index.tsx"></script>
     <!-- Visitor counting (no cookies). It ignores localhost on its own. -->
     <script data-goatcounter="https://topherh.goatcounter.com/count"
