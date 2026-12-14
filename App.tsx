@@ -37,7 +37,7 @@ export const App: React.FC = () => {
     const isLoggedIn = !!userId;
     const [showLoginModal, setShowLoginModal] = useState(false);
     const [loginStartsOnSignUp, setLoginStartsOnSignUp] = useState(false);
-    const [exploreUsers, setExploreUsers] = useState<User[]>([]);
+    const [viewingName, setViewingName] = useState('');
     const [viewingUserId, setViewingUserId] = useState<string | null>(null);
     const [isScannerOpen, setIsScannerOpen] = useState(false);
     const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -164,13 +164,6 @@ export const App: React.FC = () => {
             subscription.unsubscribe();
         };
     }, []);
-
-    // 3. FETCH EXPLORE USERS WHEN TAB CHANGES
-    useEffect(() => {
-        if (activeTab === Tab.EXPLORE) {
-            fetchExploreUsers();
-        }
-    }, [activeTab]);
 
     // 4. ADD NEW RECORD
     const handleAddRecord = async (input: NewAlbumInput) => {
@@ -388,31 +381,6 @@ export const App: React.FC = () => {
         }
     }, [activeTab, handleAddRecord, toast]);
 
-    // 8. FETCH EXPLORE USERS
-    const fetchExploreUsers = async () => {
-        const { data, error } = await supabase
-            .from('vault_users')
-            .select('id, username, avatar_icon');
-
-        if (error) {
-            console.error(error);
-            return;
-        }
-
-        // Tally record counts for the "N records" row subtitles
-        const { data: albumOwners } = await supabase
-            .from('albums')
-            .select('user_id');
-        const counts: Record<string, number> = {};
-        (albumOwners ?? []).forEach((a: any) => {
-            counts[a.user_id] = (counts[a.user_id] || 0) + 1;
-        });
-
-        const withCounts = data.map(user => ({ ...user, record_count: counts[user.id] ?? 0 }));
-        setExploreUsers(withCounts.filter(user => user.id !== userId));
-        setCurrentUser(prev => prev ? { ...prev, record_count: counts[prev.id] ?? 0 } : prev);
-    };
-
     // 9. UPDATE AVATAR
     const handleUpdateAvatar = async (newSeed: string) => {
         if (!userId) return;
@@ -427,9 +395,6 @@ export const App: React.FC = () => {
         if (error) {
             toast.error("Failed to save avatar.");
         } else {
-            setExploreUsers(prev =>
-                prev.map(u => u.id === userId ? { ...u, avatar_icon: newSeed } : u)
-            );
             setIsPickerOpen(false);
             toast.success("Avatar updated!");
         }
@@ -463,7 +428,6 @@ export const App: React.FC = () => {
             toast.error('Failed to update username. Please try again.');
         } else if (result === 'ok') {
             setCurrentUser(prev => prev ? { ...prev, username: newName } : prev);
-            setExploreUsers(prev => prev.map(u => u.id === userId ? { ...u, username: newName } : u));
             toast.success(`Username changed to ${newName}!`);
         }
         return result;
@@ -716,7 +680,7 @@ export const App: React.FC = () => {
                                     onScanClick={() => setIsScannerOpen(true)}
                                     title={
                                         viewingUserId && viewingUserId !== userId
-                                            ? `${exploreUsers.find(u => u.id === viewingUserId)?.username}'s Collection`
+                                            ? `${viewingName}'s Collection`
                                             : userId
                                                 ? "Your Collection"
                                                 : "Topher's Collection"
@@ -731,11 +695,13 @@ export const App: React.FC = () => {
 
                             {activeTab === Tab.EXPLORE && (
                                 <FriendsView
-                                    users={exploreUsers}
+                                    key={homeId}
+                                    ownedCollection={ownedCollection}
                                     currentUser={currentUser}
                                     userId={userId || undefined}
-                                    onSelectUser={(id) => {
-                                        setViewingUserId(id);
+                                    onSelectUser={(user) => {
+                                        setViewingUserId(user.id);
+                                        setViewingName(user.username);
                                         setActiveTab(Tab.TILES);
                                     }}
                                     onUpdateAvatar={() => setIsPickerOpen(true)}
@@ -754,7 +720,7 @@ export const App: React.FC = () => {
                                     onMoveToCollection={handleMoveToCollection}
                                     title={
                                         viewingUserId && viewingUserId !== userId
-                                            ? `${exploreUsers.find(u => u.id === viewingUserId)?.username}'s Wishlist`
+                                            ? `${viewingName}'s Wishlist`
                                             : userId
                                                 ? "Your Wishlist"
                                                 : "Topher's Wishlist"

@@ -190,6 +190,12 @@ create table public.keep_alive (
 
 `keep_alive` needs RLS policies allowing the `anon` role to select/insert/update the single `id = 1` row, since the scheduled function writes with the anon key.
 
+### Friends directory and comparisons
+
+After creating the tables, apply [the Friends migration](supabase/migrations/20261214000100_friend_summaries.sql) to the target Supabase project. It adds an album owner index and the `friend_summaries` function. The function runs with the caller's existing row-level permissions and excludes wishlist entries. No service key is needed in the app.
+
+The directory loads up to 24 collectors per page. Before the migration is installed, cards show “Compare to see stats” and Compare loads only the chosen shelf. Reload the app after migration to enable server-side summaries. Verify a collector with an empty shelf, a wishlist entry, and a shared album against a second account.
+
 ## iOS app (Capacitor)
 
 ```bash
