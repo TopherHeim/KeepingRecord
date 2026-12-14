@@ -7,15 +7,16 @@ interface BarcodeScannerProps {
 
 const BARCODE_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
 
-const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
+const CameraScanner: React.FC<BarcodeScannerProps & { onBack: () => void }> = ({ onScan, onClose, onBack }) => {
     const hasScanned = useRef(false);
     const videoRef = useRef<HTMLVideoElement>(null);
     const [error, setError] = useState<string | null>(null);
-    const [engine, setEngine] = useState<'native' | 'quagga' | null>(null);
+    const [lookingUp, setLookingUp] = useState(false);
 
     const acceptScan = (code: string, stopFn: () => void) => {
         if (hasScanned.current) return;
         hasScanned.current = true;
+        setLookingUp(true);
         if (navigator.vibrate) navigator.vibrate(100);
         stopFn();
         onScan(code);
@@ -80,7 +81,6 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                     }
                 }, 150);
 
-                setEngine('native');
                 return true;
             } catch (err: any) {
                 stopNative();
@@ -135,7 +135,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                         video.muted = true;
                     }
                     Quagga.start();
-                    setEngine('quagga');
+
                 });
 
                 const onDetected = (result: any) => {
@@ -212,6 +212,9 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                 >
                     Cancel
                 </button>
+                <button type="button" disabled={lookingUp} onClick={onBack} className="w-full pt-3 text-sm font-bold text-[#5e3f28] underline">
+                    {lookingUp ? 'Looking up record…' : 'Use a photo or enter a number'}
+                </button>
                 <p className="text-[10px] text-[#8b5e3c] mt-4 text-center uppercase font-bold opacity-60">
                     Avoid glare from lights on the plastic sleeve
                 </p>
@@ -220,4 +223,90 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
     );
 };
 
-export default BarcodeScanner;
+export default function BarcodeScanner({ onScan, onClose }: BarcodeScannerProps) {
+    const [camera, setCamera] = useState(false);
+    const [number, setNumber] = useState('');
+    const [error, setError] = useState('');
+    const [status, setStatus] = useState('');
+    const picker = useRef<HTMLInputElement>(null);
+    const pending = useRef<AbortController | null>(null);
+    useEffect(() => () => pending.current?.abort(), []);
+
+    function lookup(code: string) {
+        setError('');
+        setStatus('Looking up record…');
+        onScan(code);
+    }
+
+    async function readPhoto(file: File) {
+        const controller = new AbortController();
+        pending.current?.abort();
+        pending.current = controller;
+        setError('');
+        setStatus('Reading photo…');
+        const timer = setTimeout(() => {
+            if (controller.signal.aborted) return;
+            controller.abort();
+            setStatus('');
+            setError('Reading took too long. Try a smaller photo or enter the number below.');
+        }, 15000);
+        let code: string | null = null;
+        try {
+            const { readBarcodePhoto } = await import('../services/barcodePhoto');
+            if (!controller.signal.aborted) code = await readBarcodePhoto(file, controller.signal);
+        } catch {
+            // Unreadable and unsupported photos can both be retried manually.
+        }
+        clearTimeout(timer);
+        if (controller.signal.aborted) return;
+        if (code) lookup(code);
+        else {
+            setStatus('');
+            setError('Couldn’t read this barcode. Crop closer, keep all the bars visible, or enter the number below.');
+        }
+    }
+
+    if (camera) return <CameraScanner onScan={onScan} onClose={onClose} onBack={() => setCamera(false)} />;
+    const primary = 'w-full rounded-lg bg-[#a0522d] text-white font-bold py-3 disabled:opacity-60';
+    return (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-4">
+            <div role="dialog" aria-modal="true" aria-label="Scan Barcode"
+                className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#fdf6e3] p-6 text-[#5e3f28]">
+                <h2 className="text-xl font-black mb-4">Scan Barcode</h2>
+                <fieldset disabled={!!status} className="space-y-3 min-w-0">
+                    <button type="button" className={primary} onClick={() => setCamera(true)}>Scan with Camera</button>
+                    <input ref={picker} type="file" accept="image/*" aria-label="Barcode image" hidden
+                        onChange={event => {
+                            const file = event.target.files?.[0];
+                            event.target.value = '';
+                            if (file) void readPhoto(file);
+                        }} />
+                    <button type="button" className="w-full rounded-lg border-2 border-[#5e3f28] py-3 font-bold"
+                        onClick={() => picker.current?.click()}>Upload Barcode Photo</button>
+                    <p className="text-xs">Photos and screenshots stay on this device. Only the barcode number is sent for lookup.</p>
+                    {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+                    <form className="border-t border-[#d4c5a9] pt-4" onSubmit={event => {
+                        event.preventDefault();
+                        const code = number.replace(/[\s-]/g, '');
+                        if (!/^(?:\d{8}|\d{12,13})$/.test(code)) {
+                            setError('Enter an 8, 12 or 13 digit barcode.');
+                            return;
+                        }
+                        lookup(code);
+                    }}>
+                        <label className="block text-sm font-bold">Or enter the barcode number
+                            <input className="block w-full rounded-lg border p-3 my-2 bg-white text-base font-normal"
+                                inputMode="numeric" value={number} onChange={e => setNumber(e.target.value)} />
+                        </label>
+                        <button type="submit" disabled={!number.trim()} className={primary}>Look Up Record</button>
+                    </form>
+                </fieldset>
+                <p role="status" className="text-center mt-2 text-sm">{status}</p>
+                <button type="button" className="w-full py-3 font-bold" onClick={() => {
+                    pending.current?.abort();
+                    onClose();
+                }}>Cancel</button>
+            </div>
+        </div>
+    );
+}
