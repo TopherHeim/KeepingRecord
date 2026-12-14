@@ -1,3 +1,4 @@
+import CoverImage from './CoverImage';
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
 import { loadCollection } from '../services/collection';
@@ -24,13 +25,13 @@ function topGenre(records: Album[]): string | null {
     return best ? best[0] : null;
 }
 
-const RecordTile: React.FC<{ record: Album }> = ({ record }) => (
+const RecordTile: React.FC<{ record: Album; priority: boolean }> = ({ record, priority }) => (
     <div
         className="relative rounded-xl border-2 border-[#5e3f28] shadow-[4px_4px_0px_0px_rgba(94,63,40,0.8)] overflow-hidden"
         style={{ aspectRatio: '0.78', backgroundColor: record.spineColor || '#4C566A' }}
     >
         {record.coverUrl && (
-            <img src={record.coverUrl} alt={record.title} className="absolute inset-0 w-full h-full object-cover" />
+            <CoverImage url={record.coverUrl} title={record.title} priority={priority} />
         )}
         <div className="absolute inset-0" style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.9), rgba(0,0,0,0.25) 55%, transparent)' }} />
         <div className="absolute top-2 right-2 px-[7px] py-0.5 rounded-full bg-black/50 border border-white/20 text-[9px] font-mono text-white/80">
@@ -207,7 +208,7 @@ const SharePage: React.FC<SharePageProps> = ({ username }) => {
 
                         {/* Record grid — same breakpoints as the homepage */}
                         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 py-2 pb-5 md:pt-6">
-                            {records.map(r => <RecordTile key={r.id} record={r} />)}
+                            {records.map((r, index) => <RecordTile key={r.id} priority={index < 4} record={r} />)}
                         </div>
 
                         <div className="md:max-w-md md:mx-auto">

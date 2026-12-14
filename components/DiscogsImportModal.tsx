@@ -15,6 +15,7 @@ interface ParsedRow {
     title: string;
     year: string;
     addedAt: string;
+    releaseId?: number;
 }
 
 // Minimal RFC-4180 CSV parser — handles quoted fields containing commas,
@@ -72,6 +73,7 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
             const header = rows[0].map(h => h.trim().toLowerCase());
             const artistIdx = header.indexOf('artist');
             const titleIdx = header.indexOf('title');
+            const releaseIdIdx = header.indexOf('release_id');
             const releasedIdx = header.indexOf('released');
             const dateAddedIdx = header.indexOf('date added');
             if (artistIdx === -1 || titleIdx === -1) {
@@ -104,7 +106,9 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
                     ? date.toISOString()
                     : new Date().toISOString();
 
-                parsed.push({ artist, title, year, addedAt });
+                const rawId = row[releaseIdIdx]?.trim() ?? '';
+                const releaseId = /^[1-9]\d{0,11}$/.test(rawId) ? Number(rawId) : undefined;
+                parsed.push({ artist, title, year, addedAt, releaseId });
             }
 
             if (parsed.length === 0) {
@@ -127,6 +131,7 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
         setError(null);
 
         let inserted = progress;
+        let includeRelease = newRows.some(r => r.releaseId);
         for (let i = progress; i < newRows.length; i += CHUNK_SIZE) {
             const chunk = newRows.slice(i, i + CHUNK_SIZE).map(r => ({
                 title: r.title,
@@ -141,7 +146,17 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
             }));
 
             try {
-                const { error, status } = await supabase.from('albums').insert(chunk);
+                const rows = includeRelease ? chunk.map((item, index) => ({
+                    ...item, discogs_release_id: newRows[i + index].releaseId ?? null,
+                })) : chunk;
+                let response = await supabase.from('albums').insert(rows);
+                // A schema-cache rejection happens before any rows are written.
+                if (includeRelease && response.error?.code === 'PGRST204' &&
+                    response.error.message.includes('discogs_release_id')) {
+                    includeRelease = false;
+                    response = await supabase.from('albums').insert(chunk);
+                }
+                const { error, status } = response;
                 // A lost response can mean the write committed. Don't replay it blindly.
                 if (!status || status >= 500) throw new Error(error?.message || 'No confirmation');
                 if (error) {
@@ -220,7 +235,7 @@ const DiscogsImportModal: React.FC<DiscogsImportModalProps> = ({ records, userId
                         </div>
 
                         <p className="text-xs text-[#8B5E3C] mb-4">
-                            Cover art and spine colors fill in automatically over the next few minutes.
+                            Artwork is processed separately. Large imports may take a while.
                         </p>
 
                         {importing && (

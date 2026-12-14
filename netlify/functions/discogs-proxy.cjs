@@ -114,6 +114,13 @@ exports.handler = async (event) => {
         }
 
         const response = await fetch(url, { headers });
+        if (!response.ok) {
+            return {
+                statusCode: response.status,
+                headers: { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' },
+                body: JSON.stringify({ error: 'Discogs lookup failed' }),
+            };
+        }
         const data = await response.json();
 
         if (!data.results || data.results.length === 0) {
@@ -156,7 +163,10 @@ exports.handler = async (event) => {
             statusCode: 200,
             headers: {
                 'Content-Type': 'application/json',
-                'Access-Control-Allow-Origin': '*'
+                'Access-Control-Allow-Origin': '*',
+                'Cache-Control': 'public, max-age=1800',
+                'Netlify-Vary': 'query',
+                'Netlify-CDN-Cache-Control': 'public, s-maxage=14400',
             },
             body: JSON.stringify({
                 ...finalMatch,

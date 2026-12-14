@@ -44,6 +44,7 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 │   ├── delete-account.mts   #   Account deletion (needs the service-role key)
 │   ├── save-review.mts      #   Saves reviews: language check, speed limit, bans (needs the service-role key)
 │   ├── set-username.mts     #   Creates/renames profiles after a language check (needs the service-role key)
+│   ├── artwork-worker.mts   #   Scheduled artwork and spine color lookups
 │   └── keep-alive.mts       #   Scheduled daily ping so Supabase stays active
 ├── ios/                     # Capacitor iOS project
 └── public/                  # Static assets & PWA manifest
@@ -83,12 +84,12 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 
    | Variable | Used by | Purpose |
    |---|---|---|
-   | `VITE_SUPABASE_URL` | frontend + keep-alive | Supabase project URL |
+   | `VITE_SUPABASE_URL` | frontend + keep-alive + artwork-worker | Supabase project URL |
    | `VITE_SUPABASE_ANON_KEY` | frontend + keep-alive | Supabase anon (public) key |
    | `VITE_DEFAULT_USER_ID` | frontend | Collection shown to logged-out visitors |
-   | `DISCOGS_TOKEN` | discogs-proxy | Discogs personal access token |
+   | `DISCOGS_TOKEN` | discogs-proxy, artwork-worker | Discogs personal access token |
    | `GEMINI_API_KEY` | gemini | Google Gemini API key |
-   | `SUPABASE_SERVICE_ROLE_KEY` | delete-account, save-review, set-username | Supabase service-role key (server-side only — never expose it with a `VITE_` prefix) |
+   | `SUPABASE_SERVICE_ROLE_KEY` | delete-account, save-review, set-username, artwork-worker | Supabase service-role key (server-side only — never expose it with a `VITE_` prefix) |
 
 4. Deploy. The `keep-alive` scheduled function starts running daily once the site is published — check **Logs → Functions** to confirm.
 
@@ -195,6 +196,17 @@ create table public.keep_alive (
 After creating the tables, apply [the Friends migration](supabase/migrations/20261214000100_friend_summaries.sql) to the target Supabase project. It adds an album owner index and the `friend_summaries` function. The function runs with the caller's existing row-level permissions and excludes wishlist entries. No service key is needed in the app.
 
 The directory loads up to 24 collectors per page. Before the migration is installed, cards show “Compare to see stats” and Compare loads only the chosen shelf. Reload the app after migration to enable server-side summaries. Verify a collector with an empty shelf, a wishlist entry, and a shared album against a second account.
+
+### Background artwork
+
+Apply [the artwork migration](supabase/migrations/20261214000200_artwork.sql) to the target database as part of the release. It queues incomplete albums already on file. Deploy the matching Netlify worker with the server-side variables above. Scheduled runs start only on a published deploy. A preview sharing a migrated database needs a running worker to process new jobs. Without the migration, the browser keeps doing the legacy backfill while the app is open.
+
+Every minute the worker checks for work. It starts up to 16 lookups per run across all collections, spaces them a second apart, and pauses on provider throttling. Each scheduled invocation can consume compute even when idle. An uncached 500-album import takes at least 32 batches. Clients check only for changes to pending artwork every 30 seconds while visible.
+
+- Matching uses a Discogs release ID when supplied by the CSV, otherwise artist and title. Existing cover URLs are used only for their own color lookup. The shared cache holds URLs, colors and missing metadata for five hours. It does not store image files.
+- Failed matches retry after 2, 10 and 60 minutes, then show as unavailable. An abandoned lease expires after 90 seconds. A manual cover or color takes precedence.
+- Check **Logs → Functions → artwork-worker** and confirm that an imported album moves from `pending` to `ready` after closing the browser. Only the service role can claim and finish jobs.
+- On Node 22.15 or later, run `node --experimental-strip-types --test tests/artwork.test.mjs` to check provider selection, image processing and rate limiting without network requests.
 
 ## iOS app (Capacitor)
 

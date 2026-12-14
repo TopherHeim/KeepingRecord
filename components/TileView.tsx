@@ -1,3 +1,4 @@
+import CoverImage from './CoverImage';
 import React, { useState } from 'react';
 import { Album } from '../types';
 import {
@@ -30,6 +31,7 @@ interface TileViewProps {
 // ─── Single card ──────────────────────────────────────────────────────────────
 
 interface RecordCardProps {
+    priority?: boolean;
     record: Album;
     isAdmin: boolean;
     onRecordClick: (album: Album) => void;
@@ -39,6 +41,7 @@ interface RecordCardProps {
 }
 
 const RecordCard: React.FC<RecordCardProps> = ({
+                                                   priority,
                                                    record,
                                                    isAdmin,
                                                    onRecordClick,
@@ -46,8 +49,6 @@ const RecordCard: React.FC<RecordCardProps> = ({
                                                    onMoveToCollection,
                                                    onEdit,
                                                }) => {
-    const [imgError, setImgError] = useState(false);
-    const hasCover = !!record.coverUrl && !imgError;
 
     return (
         <div
@@ -56,18 +57,9 @@ const RecordCard: React.FC<RecordCardProps> = ({
         >
             <div className="relative" style={{ aspectRatio: '0.78' }}>
                 {/* ── Background: cover art or spine color fallback ── */}
-                {hasCover ? (
-                    <img
-                        src={record.coverUrl!}
-                        alt={record.title}
-                        onError={() => setImgError(true)}
-                        className="absolute inset-0 w-full h-full object-cover"
-                    />
-                ) : (
-                    <div
-                        className="absolute inset-0"
-                        style={{ backgroundColor: record.spineColor }}
-                    />
+                <div className="absolute inset-0" style={{ backgroundColor: record.spineColor }} />
+                {record.coverUrl && (
+                    <CoverImage url={record.coverUrl} title={record.title} priority={priority} />
                 )}
 
                 {/* ── Gradient overlay ── */}
@@ -163,6 +155,8 @@ const TileView: React.FC<TileViewProps> = ({
                                            }) => {
     const [searchTerm, setSearchTerm] = useState('');
 
+    const pending = records.filter(r => r.artworkState === 'pending').length;
+    const unavailable = records.filter(r => r.artworkState === 'unavailable').length;
     const filteredRecords = records.filter(record =>
         record.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
         record.artist.toLowerCase().includes(searchTerm.toLowerCase())
@@ -214,6 +208,19 @@ const TileView: React.FC<TileViewProps> = ({
                 </div>
             </div>
 
+            {isAdmin && (pending > 0 || unavailable > 0) && (
+                <div role="status" className="mb-4 rounded-xl bg-[#e3dcd2] px-4 py-3 text-sm text-[#5e3f28]">
+                    {pending > 0 && (
+                        <>
+                            <p className="font-bold">Artwork · {pending} of {records.length} remaining</p>
+                            <progress className="w-full h-2 accent-[#8B5E3C]" aria-label="Artwork processed"
+                                value={records.length - pending} max={records.length} />
+                            <p>You can close the app. Processing continues in the background.</p>
+                        </>
+                    )}
+                    {unavailable > 0 && <p>Artwork unavailable for {unavailable} {unavailable === 1 ? 'record' : 'records'}.</p>}
+                </div>
+            )}
             {beforeGridContent}
 
             {title && (
@@ -231,9 +238,10 @@ const TileView: React.FC<TileViewProps> = ({
                 </div>
             ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
-                    {filteredRecords.map((record) => (
+                    {filteredRecords.map((record, index) => (
                         <RecordCard
                             key={record.id}
+                            priority={index < 4}
                             record={record}
                             isAdmin={isAdmin}
                             onRecordClick={onRecordClick}

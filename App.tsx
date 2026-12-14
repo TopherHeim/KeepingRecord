@@ -210,6 +210,7 @@ export const App: React.FC = () => {
                 status: data.status,
                 userId: data.user_id,
                 coverUrl: data.cover_url ?? null,
+                artworkState: data.artwork_state,
             };
             setRecords(prev => [savedRecord, ...prev]);
             toast.success(`"${savedRecord.title}" added to your vault!`);
@@ -229,11 +230,11 @@ export const App: React.FC = () => {
             cover_url: input.coverUrl || null,
         };
 
-        const { error } = await supabase
+        const { data: updated, error } = await supabase
             .from('albums')
             .update(payload)
             .eq('id', id)
-            .select('id')
+            .select()
             .single();
 
         if (error) {
@@ -246,11 +247,12 @@ export const App: React.FC = () => {
                         ...r,
                         title: input.title,
                         artist: input.artist,
-                        genre: input.genre,
-                        year: payload.year as any,
-                        spineColor: input.spineColor,
-                        status: input.status,
-                        coverUrl: input.coverUrl || null,
+                        genre: updated.genre,
+                        year: updated.year,
+                        spineColor: updated.spine_color,
+                        status: updated.status,
+                        coverUrl: updated.cover_url,
+                        artworkState: updated.artwork_state,
                     }
                     : r
             ));
@@ -851,7 +853,7 @@ export const App: React.FC = () => {
                     onImported={(count) => {
                         setIsImportOpen(false);
                         setIsSettingsOpen(false);
-                        toast.success(`Imported ${count} record${count === 1 ? '' : 's'}! Cover art is on its way.`);
+                        toast.success(`Imported ${count} record${count === 1 ? '' : 's'}!`);
                         home.reload();
                     }}
                 />
