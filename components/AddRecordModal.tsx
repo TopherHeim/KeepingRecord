@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Album, NewAlbumInput } from '../types';
 import { X, Loader2, Save, Disc, Heart } from 'lucide-react';
 import { getDominantColor } from '../services/dominantColor';
+import AlbumSuggestions, { type Match } from './AlbumSuggestions';
+import { albumKey } from '../services/albumKey';
 import { API_BASE } from '../services/apiBase';
 
 interface AddRecordModalProps {
@@ -16,7 +18,6 @@ interface AddRecordModalProps {
 const fetchDiscogsMetadata = async (
     artist: string,
     title: string,
-    barcode?: string // Added barcode support
 ): Promise<{
     year?: string;
     genre?: string;
@@ -25,20 +26,17 @@ const fetchDiscogsMetadata = async (
     title?: string;
 } | null> => {
     try {
-        // Build the query: barcode gets the dedicated Discogs barcode search,
-        // otherwise search by artist/album
-        const query = barcode
-            ? `barcode=${encodeURIComponent(barcode)}`
-            : `artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(title)}`;
-
-        const res = await fetch(`${API_BASE}/.netlify/functions/discogs-proxy?${query}`);
+        const query = new URLSearchParams({ artist, album: title });
+        const res = await fetch(`${API_BASE}/.netlify/functions/discogs-proxy?${query}`, {
+            signal: AbortSignal.timeout(5000),
+        });
         if (!res.ok) return null;
 
         const data = await res.json();
 
-        // FIX: Your proxy now returns the record directly at the top level,
-        // not inside a 'results' array.
-        if (data.results && data.results.length === 0) return null;
+        // Never attach a fuzzy search hit to a manually entered record.
+        if (!data.canonicalArtist || !data.canonicalAlbum ||
+            albumKey(data.canonicalArtist, data.canonicalAlbum) !== albumKey(artist, title)) return null;
 
         const coverUrl = data.cover_image && !data.cover_image.includes('spacer.gif')
             ? data.cover_image
@@ -70,18 +68,20 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
 
     const [isLoading, setIsLoading] = useState(false);
     const [saveError, setSaveError] = useState('');
-    const [isAutoFilling, setIsAutoFilling] = useState(false);
-    const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [selected, setSelected] = useState<Match | null>(null);
+    const [manual, setManual] = useState({ year: false, genre: false });
 
     useEffect(() => {
         if (!isOpen) return;
         setSaveError('');
+        setSelected(null);
+        setManual({ year: false, genre: false });
         if (editingRecord) {
             setFormData({
                 title: editingRecord.title,
                 artist: editingRecord.artist,
                 genre: editingRecord.genre || '',
-                year: editingRecord.year ? String(editingRecord.year) : '',
+                year: Number(editingRecord.year) > 0 ? String(editingRecord.year) : '',
                 spineColor: editingRecord.spineColor || '#222222',
                 status: editingRecord.status === 'wishlist' ? 'wishlist' : 'collection',
                 coverUrl: editingRecord.coverUrl || '',
@@ -99,34 +99,37 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
         }
     }, [isOpen, editingRecord, defaultStatus]);
 
-    useEffect(() => {
-        // Don't auto-canonicalize while editing — the user is deliberately
-        // correcting fields, and a Discogs lookup would overwrite their input
-        if (editingRecord) return;
-        if (!formData.artist.trim() || !formData.title.trim()) return;
+    const artist = formData.artist.trim();
+    const title = formData.title.trim();
+    const identity = albumKey(artist, title);
+    const original = editingRecord && identity === albumKey(editingRecord.artist, editingRecord.title);
+    const showSuggestions = !selected && !isLoading && (artist.length >= 3 || title.length >= 3)
+        && (!original || !editingRecord?.coverUrl);
 
-        if (debounceRef.current) clearTimeout(debounceRef.current);
-        debounceRef.current = setTimeout(async () => {
-            setIsAutoFilling(true);
-            const result = await fetchDiscogsMetadata(formData.artist.trim(), formData.title.trim());
-            setIsAutoFilling(false);
+    function choose(match: Match) {
+        setSelected(match);
+        setFormData(prev => ({
+            ...prev, ...match,
+            year: manual.year ? prev.year : match.year || prev.year,
+            genre: manual.genre ? prev.genre : match.genre || prev.genre,
+            spineColor: '#222222',
+        }));
+    }
 
-            if (result) {
-                setFormData(prev => ({
-                    ...prev,
-                    artist: result.artist || prev.artist, // This fixes the typos in the UI
-                    title: result.title || prev.title,
-                    year: prev.year || result.year || '',
-                    genre: prev.genre || result.genre || '',
-                    coverUrl: prev.coverUrl || result.coverUrl || '',
-                }));
+    function changeName(field: 'artist' | 'title', value: string) {
+        const next = { ...formData, [field]: value };
+        if (albumKey(next.artist, next.title) !== identity) {
+            if (selected) {
+                if (!manual.year) next.year = '';
+                if (!manual.genre) next.genre = '';
+                setSelected(null);
             }
-        }, 1200);
-
-        return () => {
-            if (debounceRef.current) clearTimeout(debounceRef.current);
-        };
-    }, [formData.artist, formData.title, editingRecord]);
+            const restored = editingRecord && albumKey(next.artist, next.title) === albumKey(editingRecord.artist, editingRecord.title);
+            next.coverUrl = restored ? editingRecord.coverUrl : '';
+            next.spineColor = restored ? editingRecord.spineColor : '#222222';
+        }
+        setFormData(next);
+    }
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -134,52 +137,26 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
         setIsLoading(true);
         setSaveError('');
         try {
-            let finalData = { ...formData };
-
-            if (editingRecord && onUpdate) {
-                const identityChanged =
-                    finalData.artist.trim().toLowerCase() !== editingRecord.artist.trim().toLowerCase() ||
-                    finalData.title.trim().toLowerCase() !== editingRecord.title.trim().toLowerCase();
-
-                // If it's now a different album, the old cover art and spine
-                // color are wrong — look everything up fresh
-                if (identityChanged) {
-                    const result = await fetchDiscogsMetadata(finalData.artist.trim(), finalData.title.trim());
-                    finalData = {
-                        ...finalData,
-                        artist: result?.artist || finalData.artist,
-                        title: result?.title || finalData.title,
-                        year: finalData.year || result?.year || '',
-                        genre: finalData.genre || result?.genre || '',
-                        coverUrl: result?.coverUrl || '',
-                    };
-                    finalData.spineColor = finalData.coverUrl
-                        ? await getDominantColor(finalData.coverUrl)
-                        : '#222222';
-                }
-
-                if (await onUpdate(editingRecord.id, finalData)) onClose();
+            if (!artist || !title) {
+                setSaveError('Enter both an artist and an album title.');
                 return;
             }
-
-            if (!finalData.year || !finalData.genre || !finalData.coverUrl) {
-                const result = await fetchDiscogsMetadata(finalData.artist, finalData.title);
+            const finalData = { ...formData, artist, title };
+            if (!selected && !original && (!finalData.year || !finalData.genre || !finalData.coverUrl)) {
+                const result = await fetchDiscogsMetadata(artist, title);
                 if (result) {
-                    finalData = {
-                        ...finalData,
-                        year: finalData.year || result.year || '',
-                        genre: finalData.genre || result.genre || '',
-                        coverUrl: finalData.coverUrl || result.coverUrl || '',
-                    };
+                    finalData.year ||= result.year || '';
+                    finalData.genre ||= result.genre || '';
+                    finalData.coverUrl ||= result.coverUrl || '';
                 }
             }
-
-            if (finalData.coverUrl) {
-                const dominantColor = await getDominantColor(finalData.coverUrl);
-                finalData = { ...finalData, spineColor: dominantColor };
+            if (finalData.coverUrl && (!original || selected)) {
+                finalData.spineColor = await getDominantColor(finalData.coverUrl);
             }
-
-            if (await onSave(finalData)) onClose();
+            const saved = editingRecord && onUpdate
+                ? await onUpdate(editingRecord.id, finalData)
+                : await onSave(finalData);
+            if (saved) onClose();
         } catch (error) {
             console.error(error);
             setSaveError('Could not save this record. Please try again.');
@@ -192,7 +169,7 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
 
     return (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-            <div className="bg-[#fdf6e3] bg-clip-padding rounded-xl shadow-2xl w-full max-w-lg overflow-hidden border-4 border-[#5e3f28]">
+            <div className="bg-[#fdf6e3] bg-clip-padding rounded-xl shadow-2xl w-full max-w-lg max-h-[92dvh] overflow-y-auto border-4 border-[#5e3f28]">
 
                 {/* Header */}
                 <div className="bg-[#5e3f28] text-[#FDF6E3] px-6 py-4 flex justify-between items-center">
@@ -243,14 +220,15 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
                         </div>
 
                         {/* Artist + Title stacked */}
-                        <div className="flex-1 flex flex-col gap-3">
+                        <div className="flex-1 min-w-0 flex flex-col gap-3">
                             <div>
                                 <label className="block text-xs font-bold text-[#5e3f28] mb-1">Artist / Band</label>
                                 <input
                                     required
                                     type="text"
                                     value={formData.artist}
-                                    onChange={(e) => setFormData({...formData, artist: e.target.value})}
+                                    autoComplete="off"
+                                    onChange={e => changeName('artist', e.target.value)}
                                     className="w-full px-3 py-2 rounded border-2 border-[#d4c5a9] bg-white text-[#5e3f28] focus:border-[#D2691E] outline-none text-sm"
                                     placeholder="e.g. Led Zeppelin"
                                 />
@@ -261,7 +239,8 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
                                     required
                                     type="text"
                                     value={formData.title}
-                                    onChange={(e) => setFormData({...formData, title: e.target.value})}
+                                    autoComplete="off"
+                                    onChange={e => changeName('title', e.target.value)}
                                     className="w-full px-3 py-2 rounded border-2 border-[#d4c5a9] bg-white text-[#5e3f28] focus:border-[#D2691E] outline-none text-sm"
                                     placeholder="e.g. IV"
                                 />
@@ -269,17 +248,8 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
                         </div>
                     </div>
 
-                    {/* Discogs status — only renders when there's something to show, no reserved space */}
-                    {isAutoFilling && (
-                        <p className="text-xs text-[#8B5E3C] flex items-center gap-1 animate-pulse">
-                            <Loader2 size={11} className="animate-spin" /> Looking up on Discogs...
-                        </p>
-                    )}
-                    {!isAutoFilling && formData.coverUrl && (
-                        <p className="text-xs text-green-700 flex items-center gap-2 bg-green-50 px-3 py-1.5 rounded-lg border border-green-200">
-                            <span className="w-2 h-2 rounded-full bg-green-500 inline-block"></span>
-                            Cover art and metadata found
-                        </p>
+                    {showSuggestions && (
+                        <AlbumSuggestions key={JSON.stringify([artist, title])} artist={artist} title={title} onPick={choose} />
                     )}
 
                     {/* Genre + Year */}
@@ -289,7 +259,10 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
                             <input
                                 type="text"
                                 value={formData.genre}
-                                onChange={(e) => setFormData({...formData, genre: e.target.value})}
+                                onChange={e => {
+                                    setManual({ ...manual, genre: true });
+                                    setFormData({ ...formData, genre: e.target.value });
+                                }}
                                 className="w-full px-3 py-2 rounded border-2 border-[#d4c5a9] bg-white text-[#5e3f28] focus:border-[#D2691E] outline-none text-sm"
                                 placeholder="Genre"
                             />
@@ -299,7 +272,10 @@ const AddRecordModal: React.FC<AddRecordModalProps> = ({ isOpen, onClose, onSave
                             <input
                                 type="number"
                                 value={formData.year}
-                                onChange={(e) => setFormData({...formData, year: e.target.value})}
+                                onChange={e => {
+                                    setManual({ ...manual, year: true });
+                                    setFormData({ ...formData, year: e.target.value });
+                                }}
                                 className="w-full px-3 py-2 rounded border-2 border-[#d4c5a9] bg-white text-[#5e3f28] focus:border-[#D2691E] outline-none text-sm"
                                 placeholder="Year"
                             />
