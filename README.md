@@ -33,10 +33,10 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
 ## Project structure
 
 ```
-├── App.tsx                  # Main app component & state
+├── App.tsx                  # Navigation, page layout, and dialogs
 ├── components/              # UI components (TileView, BarcodeScanner, modals, …)
 ├── services/                # Client-side services (Discogs, Gemini, spine color, API base)
-├── Hooks/                   # Custom React hooks
+├── Hooks/                   # Session, shelves, record actions, scanning, and playback
 ├── netlify/functions/       # Serverless functions
 │   ├── discogs-proxy.cjs    #   Discogs search (keeps the API token server-side)
 │   ├── image-proxy.ts       #   CORS-safe image proxy for color extraction
@@ -75,6 +75,20 @@ A web app for cataloging and tracking a vinyl record collection — with barcode
    ```
 
    This serves the app at `http://localhost:8888` (Vite runs underneath on port 3000). Running plain `npm run dev` will start the UI, but Discogs lookups, barcode scanning, and AI features will fail because the functions aren't running.
+
+### Checking app changes
+
+Use Node 22.13+ and install the locked dependencies with `npm ci`. The browser tests run Vite locally and simulate Supabase, Netlify, artwork providers, and camera input. They require no accounts or API keys.
+
+```bash
+npm run typecheck
+npm run build
+node --experimental-strip-types --test tests/artwork.test.mjs
+npx playwright install chromium
+npm run test:app
+```
+
+The Playwright suite runs each scenario at desktop and touch phone sizes. Set `PLAYWRIGHT_CHANNEL=msedge` to use an installed copy of Edge. Set `APP_TEST_BUILD=1` to test a separate optimized build with the same fixtures. The suite blocks service workers. Check camera permissions, motion sensors and offline behavior on a real device before release.
 
 ## Deploying to Netlify
 

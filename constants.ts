@@ -1,6 +1,7 @@
-import { Album } from "./types";
+import type { Album } from "./types";
 
-export const INITIAL_RECORDS: Album[] = [
+// Local examples have no Supabase owner until they are saved.
+export const INITIAL_RECORDS: Omit<Album, 'userId'>[] = [
   {
     id: '1',
     title: 'Abbey Road',

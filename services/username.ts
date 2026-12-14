@@ -14,9 +14,9 @@ export async function isUsernameBlocked(name: string): Promise<boolean> {
 }
 
 // Creates or renames the signed-in person's profile through the server
-export async function claimUsername(name: string): Promise<UsernameResult> {
+export async function claimUsername(name: string, expectedUserId?: string): Promise<UsernameResult> {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session) return 'error';
+    if (!session || (expectedUserId && session.user.id !== expectedUserId)) return 'error';
 
     try {
         const res = await fetch(`${API_BASE}/.netlify/functions/set-username`, {

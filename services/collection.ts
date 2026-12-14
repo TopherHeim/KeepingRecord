@@ -13,6 +13,23 @@ type AlbumRow = Pick<Album, 'id' | 'artist' | 'title' | 'genre' | 'year' | 'stat
     artwork_state?: Album['artworkState'] | null;
 };
 
+export function toAlbum(item: AlbumRow): Album {
+    return {
+        id: item.id,
+        title: item.title,
+        artist: item.artist,
+        genre: item.genre,
+        year: item.year,
+        spineColor: item.spine_color,
+        addedAt: item.added_at,
+        status: item.status,
+        userId: item.user_id,
+        coverUrl: item.cover_url ?? null,
+        // Missing column means the pre-migration browser pipeline is still active.
+        artworkState: item.artwork_state === null ? 'ready' : item.artwork_state,
+    };
+}
+
 export async function loadCollection(ownerId: string, signal: AbortSignal): Promise<Album[]> {
     const records: Album[] = [];
     let total: number | null = null;
@@ -45,22 +62,7 @@ export async function loadCollection(ownerId: string, signal: AbortSignal): Prom
             if (total !== null && offset < total) throw new Error('Collection changed while loading');
             break;
         }
-        for (const item of data as unknown as AlbumRow[]) {
-            records.push({
-                id: item.id,
-                title: item.title,
-                artist: item.artist,
-                genre: item.genre,
-                year: item.year,
-                spineColor: item.spine_color,
-                addedAt: item.added_at,
-                status: item.status,
-                userId: item.user_id,
-                coverUrl: item.cover_url ?? null,
-                // Missing column means the pre-migration browser pipeline is still active.
-                artworkState: item.artwork_state === null ? 'ready' : item.artwork_state,
-            });
-        }
+        for (const row of data as unknown as AlbumRow[]) records.push(toAlbum(row));
     } while (total === null || records.length < total);
 
     if (new Set(records.map(record => record.id)).size !== records.length) {

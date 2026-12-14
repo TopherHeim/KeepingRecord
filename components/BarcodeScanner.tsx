@@ -26,6 +26,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
         let stream: MediaStream | null = null;
         let detectTimer: ReturnType<typeof setInterval> | null = null;
         let script: HTMLScriptElement | null = null;
+        let stopQuagga: (() => void) | undefined;
 
         const stopNative = () => {
             if (detectTimer) clearInterval(detectTimer);
@@ -40,6 +41,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
             if (!BD) return false;
             try {
                 const supported: string[] = await BD.getSupportedFormats();
+                if (cancelled) return true;
                 const formats = BARCODE_FORMATS.filter(f => supported.includes(f));
                 if (formats.length === 0) return false;
 
@@ -54,6 +56,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
 
                 videoRef.current.srcObject = stream;
                 await videoRef.current.play();
+                if (cancelled) { stopNative(); return true; }
 
                 const detector = new BD({ formats });
                 let lastCode: string | null = null;
@@ -62,6 +65,8 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                     if (hasScanned.current || !videoRef.current) return;
                     try {
                         const codes = await detector.detect(videoRef.current);
+                        // A camera frame can finish decoding after the scanner closes.
+                        if (cancelled || hasScanned.current) return;
                         if (codes.length === 0) { lastCode = null; return; }
                         const code = codes[0].rawValue;
                         // Require the same code on two consecutive frames to
@@ -79,6 +84,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                 return true;
             } catch (err: any) {
                 stopNative();
+                if (cancelled) return true;
                 if (err?.name === 'NotAllowedError') {
                     setError('Camera access was denied. Enable it in your device settings and try again.');
                     return true; // don't fall back — Quagga will fail the same way
@@ -110,6 +116,10 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                     },
                     locate: true,
                 }, (err: any) => {
+                    if (cancelled) {
+                        if (!err) Quagga.stop();
+                        return;
+                    }
                     if (err) {
                         console.error('Quagga init error:', err);
                         setError('Could not start the camera. Check camera permissions and try again.');
@@ -128,7 +138,8 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                     setEngine('quagga');
                 });
 
-                Quagga.onDetected((result: any) => {
+                const onDetected = (result: any) => {
+                    if (cancelled) return;
                     const code = result.codeResult.code;
                     if (!code || hasScanned.current) return;
 
@@ -143,7 +154,12 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
                     if (avgError < 0.15) {
                         acceptScan(code, () => Quagga.stop());
                     }
-                });
+                };
+                Quagga.onDetected(onDetected);
+                stopQuagga = () => {
+                    Quagga.offDetected?.(onDetected);
+                    Quagga.stop();
+                };
             };
             document.body.appendChild(script);
         };
@@ -156,7 +172,7 @@ const BarcodeScanner: React.FC<BarcodeScannerProps> = ({ onScan, onClose }) => {
         return () => {
             cancelled = true;
             stopNative();
-            (window as any).Quagga?.stop();
+            stopQuagga?.();
             if (script?.parentNode) script.parentNode.removeChild(script);
         };
     }, []);

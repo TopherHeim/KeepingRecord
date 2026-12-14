@@ -21,3 +21,5 @@ export const useToast = () => {
 
     return { toasts, removeToast, toast };
 };
+
+export type Toast = ReturnType<typeof useToast>['toast'];
