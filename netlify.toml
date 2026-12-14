@@ -11,6 +11,12 @@ port = 8888
 [build.environment]
 SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_URL,VITE_DEFAULT_USER_ID"
 
+# Only the homepage represents the app. Shared shelves have their own URLs.
+[[headers]]
+for = "/"
+  [headers.values]
+  Link = "<https://keepingrecord.net/>; rel=\"canonical\""
+
 # SPA fallback so client-side routes like /v/<username> resolve.
 # Function routes (/.netlify/functions/*, /api/gemini) take precedence.
 [[redirects]]
