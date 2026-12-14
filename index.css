@@ -1,5 +1,44 @@
 @import "tailwindcss";
 
+/* Keep actions visible unless a mouse can reveal them on hover. */
+.record-actions button {
+    flex: 1;
+    height: 44px;
+}
+
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+    .record-actions {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        gap: 6px;
+        background: transparent;
+        transition: opacity 0.2s;
+    }
+
+    .record-tile:not(:hover):not(:focus-within) .record-actions {
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    .record-actions button {
+        flex: none;
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        border: 1px solid rgb(255 255 255 / 20%);
+    }
+
+    .record-actions button:not(:hover) {
+        background: rgb(0 0 0 / 50%);
+    }
+
+    .record-actions svg {
+        width: 12px;
+        height: 12px;
+    }
+}
+
 body {
     font-family: 'Space Grotesk', sans-serif;
     background-color: #d6cbb8; /* Vintage paper/cardboard color */

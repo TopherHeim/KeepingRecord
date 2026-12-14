@@ -17,3 +17,6 @@ SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_ANON_KEY,VITE_SUPABASE_URL,VITE_DEFAULT_
 from = "/*"
 to = "/index.html"
 status = 200
+
+[functions."artwork-worker"]
+external_node_modules = ["sharp"]

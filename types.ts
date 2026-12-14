@@ -16,6 +16,7 @@ export interface Album {
     status?: string;
     addedAt: string;
     userId: string;
+    artworkState?: 'pending' | 'ready' | 'unavailable';
     coverUrl?: string | null;
 }
 

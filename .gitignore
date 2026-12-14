@@ -30,3 +30,7 @@ ios/DerivedData/
 
 # Logs
 npm-debug.log*
+
+# Browser regression tests
+/test-results/
+/playwright-report/

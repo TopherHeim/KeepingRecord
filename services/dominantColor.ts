@@ -1,44 +1,23 @@
 import { API_BASE } from './apiBase';
 
-const SIZE = 50;
-// The left edge of the cover art is the closest match to the record's actual
-// spine, so weight those columns much more heavily than the rest of the cover.
-const SPINE_COLUMNS = 10;
+import { SIZE, spineColor } from './spineColor';
 
-function buildHistogram(
-    data: Uint8ClampedArray,
-    maxColumn: number
-): Record<string, number> {
-    const colorCounts: Record<string, number> = {};
+const colors = new Map<string, Promise<string>>();
 
-    for (let i = 0; i < data.length; i += 4) {
-        const pixelIndex = i / 4;
-        const x = pixelIndex % SIZE;
-        if (x >= maxColumn) continue;
-
-        const r = data[i];
-        const g = data[i + 1];
-        const b = data[i + 2];
-        const a = data[i + 3];
-
-        if (a < 128) continue;
-        if (r < 20 && g < 20 && b < 20) continue;
-        if (r > 235 && g > 235 && b > 235) continue;
-
-        // Quantize into 20-wide buckets, clamped so channels near 255 don't
-        // round up past the valid range and produce broken hex strings
-        const rr = Math.min(255, Math.round(r / 20) * 20);
-        const gg = Math.min(255, Math.round(g / 20) * 20);
-        const bb = Math.min(255, Math.round(b / 20) * 20);
-
-        const key = `${rr},${gg},${bb}`;
-        colorCounts[key] = (colorCounts[key] || 0) + 1;
-    }
-
-    return colorCounts;
+export function getDominantColor(imageUrl: string, fallback = '#222222'): Promise<string> {
+    const key = JSON.stringify([imageUrl, fallback]);
+    const cached = colors.get(key);
+    if (cached) return cached;
+    if (colors.size >= 256) colors.delete(colors.keys().next().value!);
+    const color = extract(imageUrl, fallback).then(value => {
+        if (value === fallback) colors.delete(key);
+        return value;
+    });
+    colors.set(key, color);
+    return color;
 }
 
-export async function getDominantColor(
+async function extract(
     imageUrl: string,
     fallback = '#222222'
 ): Promise<string> {
@@ -59,30 +38,7 @@ export async function getDominantColor(
 
                 const { data } = ctx.getImageData(0, 0, SIZE, SIZE);
 
-                // Prefer the spine-edge columns; fall back to the whole cover
-                // when the edge is all black/white (filtered out above)
-                let colorCounts = buildHistogram(data, SPINE_COLUMNS);
-                if (Object.keys(colorCounts).length === 0) {
-                    colorCounts = buildHistogram(data, SIZE);
-                }
-
-                if (Object.keys(colorCounts).length === 0) {
-                    resolve(fallback);
-                    return;
-                }
-
-                const dominant = Object.entries(colorCounts).sort(
-                    (a, b) => b[1] - a[1]
-                )[0][0];
-
-                const [r, g, b] = dominant.split(',').map(Number);
-                const hex =
-                    '#' +
-                    r.toString(16).padStart(2, '0') +
-                    g.toString(16).padStart(2, '0') +
-                    b.toString(16).padStart(2, '0');
-
-                resolve(hex);
+                resolve(spineColor(data, fallback));
             } catch {
                 resolve(fallback);
             }
