@@ -26,3 +26,7 @@ status = 200
 
 [functions."artwork-worker"]
 external_node_modules = ["sharp"]
+
+[functions."shared-shelf"]
+included_files = ["dist/index.html", "public/og-image.jpg"]
+external_node_modules = ["sharp"]
