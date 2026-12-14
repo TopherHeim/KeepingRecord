@@ -73,13 +73,13 @@ const SharePage: React.FC<SharePageProps> = ({ username }) => {
             const { data: userData, error: userError } = await supabase
                 .from('vault_users')
                 .select('id, username, avatar_icon, is_public, created_at')
-                .ilike('username', username)
+                .ilike('username', username.replace(/[\\%_]/g, '\\$&'))
                 .abortSignal(signal)
                 .maybeSingle();
 
             if (signal.aborted) return;
             if (userError) throw userError;
-            if (!userData) { setState('notfound'); return; }
+            if (!userData || userData.username.toLowerCase() !== username.toLowerCase()) { setState('notfound'); return; }
             if (userData.is_public === false) { setOwner(userData); setState('private'); return; }
 
             const albums = await loadCollection(userData.id, signal);
