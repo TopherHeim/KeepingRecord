@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
+import { loadCollection } from '../services/collection';
 import { Album, User } from '../types';
 import { avatarUri } from '../services/avatar';
 
@@ -7,7 +8,7 @@ interface SharePageProps {
     username: string;
 }
 
-type LoadState = 'loading' | 'ready' | 'private' | 'notfound';
+type LoadState = 'loading' | 'ready' | 'private' | 'notfound' | 'error';
 
 interface VaultOwner extends User {
     created_at?: string;
@@ -62,47 +63,40 @@ const SharePage: React.FC<SharePageProps> = ({ username }) => {
     const [owner, setOwner] = useState<VaultOwner | null>(null);
     const [records, setRecords] = useState<Album[]>([]);
 
+    const [retry, setRetry] = useState(0);
     useEffect(() => {
+        const controller = new AbortController();
+        const { signal } = controller;
+        setState('loading');
         const load = async () => {
             const { data: userData, error: userError } = await supabase
                 .from('vault_users')
                 .select('id, username, avatar_icon, is_public, created_at')
                 .ilike('username', username)
+                .abortSignal(signal)
                 .maybeSingle();
 
-            if (userError || !userData) { setState('notfound'); return; }
+            if (signal.aborted) return;
+            if (userError) throw userError;
+            if (!userData) { setState('notfound'); return; }
             if (userData.is_public === false) { setOwner(userData); setState('private'); return; }
 
-            const { data: albumData, error: albumError } = await supabase
-                .from('albums')
-                .select('*')
-                .eq('user_id', userData.id)
-                .order('added_at', { ascending: false });
-
-            if (albumError) { setState('notfound'); return; }
-
-            const collection: Album[] = (albumData ?? [])
-                .filter((a: any) => a.status !== 'wishlist')
-                .map((a: any) => ({
-                    id: a.id,
-                    title: a.title,
-                    artist: a.artist,
-                    genre: a.genre,
-                    year: a.year,
-                    spineColor: a.spine_color,
-                    addedAt: a.added_at,
-                    status: a.status,
-                    userId: a.user_id,
-                    coverUrl: a.cover_url ?? null,
-                }));
+            const albums = await loadCollection(userData.id, signal);
+            if (signal.aborted) return;
+            const collection = albums.filter(album => album.status !== 'wishlist');
 
             setOwner(userData);
             setRecords(collection);
             setState('ready');
         };
 
-        load();
-    }, [username]);
+        load().catch(error => {
+            if (signal.aborted) return;
+            console.error(error);
+            setState('error');
+        });
+        return () => controller.abort();
+    }, [username, retry]);
 
     const latest = records[0] ?? null;
     const genre = topGenre(records);
@@ -144,6 +138,14 @@ const SharePage: React.FC<SharePageProps> = ({ username }) => {
                 {state === 'loading' && (
                     <div className="flex h-64 items-center justify-center text-[#5e3f28]">
                         <p className="animate-pulse font-bold text-lg">Opening the crate…</p>
+                    </div>
+                )}
+                {state === 'error' && (
+                    <div role="alert" className="py-16 text-center text-[#5e3f28]">
+                        <p>Couldn't load this collection.</p>
+                        <button className="p-3 underline" onClick={() => setRetry(value => value + 1)}>
+                            Try again
+                        </button>
                     </div>
                 )}
 

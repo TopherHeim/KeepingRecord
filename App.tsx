@@ -14,7 +14,7 @@ import LoginModal from './components/LoginModal';
 import FriendsView from './components/FriendsView';
 import AvatarPicker from './components/AvatarPicker';
 import BarcodeScanner from "@/components/BarcodeScanner.tsx";
-import { batchFetchCovers, saveSpineColor } from './services/discogsService';
+import { useCollection } from './Hooks/useCollection';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import VinylShowcase from './components/VinylShowcase';
 import { getDominantColor } from './services/dominantColor';
@@ -30,13 +30,11 @@ import { claimUsername, UsernameResult } from './services/username';
 
 export const App: React.FC = () => {
     const [activeTab, setActiveTab] = useState<Tab>(Tab.TILES);
-    const [records, setRecords] = useState<Album[]>([]);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editingRecord, setEditingRecord] = useState<Album | null>(null);
     const [playingRecord, setPlayingRecord] = useState<Album | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [isLoggedIn, setIsLoggedIn] = useState(false);
     const [userId, setUserId] = useState<string | null>(null);
+    const isLoggedIn = !!userId;
     const [showLoginModal, setShowLoginModal] = useState(false);
     const [loginStartsOnSignUp, setLoginStartsOnSignUp] = useState(false);
     const [exploreUsers, setExploreUsers] = useState<User[]>([]);
@@ -50,6 +48,15 @@ export const App: React.FC = () => {
     const [userEmail, setUserEmail] = useState<string | null>(null);
     const [isResetOpen, setIsResetOpen] = useState(false);
     const [isImportOpen, setIsImportOpen] = useState(false);
+
+    const homeId = authReady ? userId ?? import.meta.env.VITE_DEFAULT_USER_ID : null;
+    const home = useCollection(homeId, isLoggedIn);
+    const friendId = viewingUserId && viewingUserId !== homeId ? viewingUserId : null;
+    const friend = useCollection(friendId);
+    const { records } = friendId ? friend : home;
+    const { setRecords } = home;
+    const isLoading = !authReady || home.isLoading || friend.isLoading;
+    const loadFailed = !homeId || home.failed || friend.failed;
 
     const [confirmModal, setConfirmModal] = useState<{
         isOpen: boolean;
@@ -105,80 +112,58 @@ export const App: React.FC = () => {
         return null;
     };
 
-    // 1. RESTORE SESSION ON PAGE LOAD
+    // INITIAL_SESSION restores the session. Refresh events for the same account
+    // must not reset a friend's view or start another collection request.
     useEffect(() => {
-        const initAuth = async () => {
-            const { data: { session } } = await supabase.auth.getSession();
-
-            if (session?.user) {
-                setUserId(session.user.id);
-                setIsLoggedIn(true);
-                setViewingUserId(session.user.id);
-                setUserEmail(session.user.email ?? null);
-
-                const data = await ensureProfile(session.user);
-                if (data) {
-                    setCurrentUser(data);
-                    // Honor the "Opening tab" preference from Settings
-                    const opening = data.pref_opening_tab;
-                    if (opening && opening !== Tab.SHOWCASE && (Object.values(Tab) as string[]).includes(opening)) {
-                        setActiveTab(opening as Tab);
-                    }
-                }
-
-                // Trigger fetch immediately with the ID we just got
-                fetchRecords(session.user.id);
-            } else {
-                // Default view for logged-out users
-                fetchRecords(import.meta.env.VITE_DEFAULT_USER_ID);
-            }
-            setAuthReady(true);
-        };
-
-        initAuth();
-
+        let accountId: string | null | undefined;
+        let generation = 0;
+        let timer: ReturnType<typeof setTimeout>;
         const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-            // Arriving via a password-recovery email link — prompt for the
-            // new password (the link signs the user in with a recovery session)
-            if (event === 'PASSWORD_RECOVERY') {
-                setIsResetOpen(true);
-            }
+            if (event === 'PASSWORD_RECOVERY') setIsResetOpen(true);
+            const user = session?.user;
+            const nextId = user?.id ?? null;
+            setUserEmail(user?.email ?? null);
+            if (nextId === accountId) return;
 
-            if (session?.user) {
-                setUserId(session.user.id);
-                setIsLoggedIn(true);
-                setViewingUserId(session.user.id);
-                setUserEmail(session.user.email ?? null);
-                fetchRecords(session.user.id);
-                // Deferred: awaiting supabase inside onAuthStateChange deadlocks.
-                // Covers first login after email confirmation, where no profile
-                // row exists yet.
-                const authUser = session.user;
-                setTimeout(() => {
-                    ensureProfile(authUser).then(profile => {
-                        if (profile) setCurrentUser(profile);
-                    });
-                }, 0);
-            } else {
-                setUserId(null);
-                setIsLoggedIn(false);
-                setCurrentUser(null);
-                setViewingUserId(null);
-                setUserEmail(null);
-                setIsSettingsOpen(false);
-                setIsShareOpen(false);
-                fetchRecords(import.meta.env.VITE_DEFAULT_USER_ID);
-            }
+            const initial = accountId === undefined;
+            accountId = nextId;
+            const request = ++generation;
+            clearTimeout(timer);
+            setUserId(nextId);
+            setViewingUserId(nextId);
+            setAuthReady(true);
+            setCurrentUser(null);
+            setIsSettingsOpen(false);
+            setIsShareOpen(false);
+            setIsImportOpen(false);
+            setEditingRecord(null);
+            setIsModalOpen(false);
+            setPlayingRecord(null);
+            setIsScannerOpen(false);
+            closeConfirm();
+            if (!user) return;
+
+            // Run Supabase calls outside the auth callback.
+            timer = setTimeout(async () => {
+                try {
+                    const profile = await ensureProfile(user);
+                    if (!profile || request !== generation) return;
+                    setCurrentUser(profile);
+                    const opening = profile.pref_opening_tab;
+                    if (initial && opening && opening !== Tab.SHOWCASE && Object.values(Tab).includes(opening)) {
+                        setActiveTab(opening);
+                    }
+                } catch (error) {
+                    console.error(error);
+                }
+            }, 0);
         });
-
-        return () => subscription.unsubscribe();
+        return () => {
+            generation++;
+            clearTimeout(timer);
+            subscription.unsubscribe();
+        };
     }, []);
-
-    // 2. FETCH RECORDS WHEN userId CHANGES
-    useEffect(() => {
-        const effectiveUserId = userId ?? import.meta.env.VITE_DEFAULT_USER_ID;
-        fetchRecords(effectiveUserId);
-    }, [authReady, userId]);
 
     // 3. FETCH EXPLORE USERS WHEN TAB CHANGES
     useEffect(() => {
@@ -187,77 +172,9 @@ export const App: React.FC = () => {
         }
     }, [activeTab]);
 
-    const fetchRecords = async (effectiveUserId: string) => {
-        setIsLoading(true);
-
-        const { data, error } = await supabase
-            .from('albums')
-            .select('*')
-            .eq('user_id', effectiveUserId)
-            .order('added_at', { ascending: false });
-
-        if (error) {
-            console.error(error);
-            setRecords([]);
-            setIsLoading(false);
-            return;
-        }
-
-        const mapped: Album[] = data.map((item: any) => ({
-            id: item.id,
-            title: item.title,
-            artist: item.artist,
-            genre: item.genre,
-            year: item.year,
-            spineColor: item.spine_color,
-            addedAt: item.added_at,
-            status: item.status,
-            userId: item.user_id,
-            coverUrl: item.cover_url ?? null,
-        }));
-
-        setRecords(mapped);
-        setIsLoading(false);
-
-        // Fetch missing covers in the background
-        batchFetchCovers(
-            mapped.map((a) => ({
-                id: a.id,
-                artist: a.artist,
-                title: a.title,
-                coverUrl: a.coverUrl,
-            })),
-            async (id, url) => {
-                const dominantColor = await getDominantColor(url);
-                setRecords(prev =>
-                    prev.map(r => r.id === id ? { ...r, coverUrl: url, spineColor: dominantColor } : r)
-                );
-                if (dominantColor !== '#222222') saveSpineColor(id, dominantColor);
-            }
-        );
-
-        // Backfill spine colors for records that already have a cover but
-        // were saved before spine colors were persisted
-        backfillSpineColors(mapped);
-    };
-
-    const backfillSpineColors = async (albums: Album[]) => {
-        const needsColor = albums.filter(
-            a => a.coverUrl && (!a.spineColor || a.spineColor === '#222222')
-        );
-        for (const album of needsColor) {
-            const color = await getDominantColor(album.coverUrl!);
-            if (color === '#222222') continue; // fallback — nothing better found
-            setRecords(prev =>
-                prev.map(r => r.id === album.id ? { ...r, spineColor: color } : r)
-            );
-            saveSpineColor(album.id, color);
-        }
-    };
-
     // 4. ADD NEW RECORD
     const handleAddRecord = async (input: NewAlbumInput) => {
-        const isDuplicate = records.some(r =>
+        const isDuplicate = home.records.some(r =>
             r.artist.toLowerCase().trim() === input.artist.toLowerCase().trim() &&
             r.title.toLowerCase().trim() === input.title.toLowerCase().trim()
         );
@@ -592,7 +509,6 @@ export const App: React.FC = () => {
             'Are you sure you want to log out?',
             async () => {
                 await supabase.auth.signOut();
-                fetchRecords(import.meta.env.VITE_DEFAULT_USER_ID);
                 closeConfirm();
                 toast.info("You've been logged out.");
             },
@@ -602,6 +518,9 @@ export const App: React.FC = () => {
     };
 
     const collectionRecords = records.filter(r => r.status === 'collection' || !r.status);
+    const ownedCollection = friendId
+        ? home.records.filter(r => r.status === 'collection' || !r.status)
+        : collectionRecords;
     const wishlistRecords = records.filter(r => r.status === 'wishlist');
 
     // Preference gates — anonymous visitors keep the original behavior
@@ -629,7 +548,11 @@ export const App: React.FC = () => {
     const [motionPermission, setMotionPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown');
 
     useEffect(() => {
-        const DME = DeviceMotionEvent as any;
+        const DME = window.DeviceMotionEvent as any;
+        if (!DME) {
+            setMotionPermission('denied');
+            return;
+        }
         if (typeof DME.requestPermission === 'function') {
             setMotionPermission('unknown');
         } else {
@@ -638,7 +561,11 @@ export const App: React.FC = () => {
     }, []);
 
     const requestMotionPermission = () => {
-        const DME = (DeviceMotionEvent as any);
+        const DME = window.DeviceMotionEvent as any;
+        if (!DME) {
+            setMotionPermission('denied');
+            return;
+        }
         if (typeof DME.requestPermission !== 'function') {
             setMotionPermission('granted');
             return;
@@ -699,11 +626,11 @@ export const App: React.FC = () => {
 
     const resetIdleTimer = useCallback(() => {
         if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-        if (!showcaseEnabled || overlayOpen) return;
+        if (!showcaseEnabled || overlayOpen || isLoading || loadFailed) return;
         idleTimerRef.current = setTimeout(() => {
             setActiveTab(Tab.SHOWCASE);
         }, idleTimeoutMs);
-    }, [showcaseEnabled, overlayOpen, idleTimeoutMs]);
+    }, [showcaseEnabled, overlayOpen, idleTimeoutMs, isLoading, loadFailed]);
 
     useEffect(() => {
         const events = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
@@ -753,6 +680,20 @@ export const App: React.FC = () => {
                         <div className="flex h-64 items-center justify-center text-[#5e3f28]">
                             <p className="animate-pulse font-bold text-xl">Opening Collection...</p>
                         </div>
+                    ) : loadFailed ? (
+                        <div role="alert" className="py-16 text-center text-[#5e3f28]">
+                            <p>Couldn't load the collection.</p>
+                            {homeId && (
+                                <button className="p-3 underline" onClick={home.failed ? home.reload : friend.reload}>
+                                    Try again
+                                </button>
+                            )}
+                            {friendId && (
+                                <button className="p-3 underline" onClick={() => setViewingUserId(userId)}>
+                                    Back to my collection
+                                </button>
+                            )}
+                        </div>
                     ) : (
                         <>
                             {activeTab === Tab.TILES && authReady && !isLoggedIn && (
@@ -795,7 +736,6 @@ export const App: React.FC = () => {
                                     userId={userId || undefined}
                                     onSelectUser={(id) => {
                                         setViewingUserId(id);
-                                        fetchRecords(id);
                                         setActiveTab(Tab.TILES);
                                     }}
                                     onUpdateAvatar={() => setIsPickerOpen(true)}
@@ -856,15 +796,27 @@ export const App: React.FC = () => {
                 <SettingsScreen
                     user={currentUser}
                     email={userEmail}
-                    recordCount={collectionRecords.length}
+                    recordCount={ownedCollection.length}
                     onClose={() => setIsSettingsOpen(false)}
-                    onOpenShare={() => setIsShareOpen(true)}
+                    onOpenShare={() => {
+                        if (home.failed || home.isLoading) {
+                            toast.error('Load your collection before sharing.');
+                            return;
+                        }
+                        setIsShareOpen(true);
+                    }}
                     onEditAvatar={() => setIsPickerOpen(true)}
                     onChangePassword={handleChangePassword}
                     onUpdatePrefs={handleUpdatePrefs}
                     onChangeUsername={handleChangeUsername}
                     onDeleteAccount={handleDeleteAccount}
-                    onImportDiscogs={() => setIsImportOpen(true)}
+                    onImportDiscogs={() => {
+                        if (home.failed || home.isLoading) {
+                            toast.error('Load your collection before importing.');
+                            return;
+                        }
+                        setIsImportOpen(true);
+                    }}
                     onLogout={() => {
                         setIsShareOpen(false);
                         setIsSettingsOpen(false);
@@ -876,7 +828,7 @@ export const App: React.FC = () => {
             {isShareOpen && currentUser && (
                 <ShareSheet
                     user={currentUser}
-                    records={collectionRecords}
+                    records={ownedCollection}
                     onClose={() => setIsShareOpen(false)}
                     onToggleLive={() => handleUpdatePrefs({ is_public: currentUser.is_public === false })}
                 />
@@ -919,18 +871,22 @@ export const App: React.FC = () => {
                 />
             )}
 
-            {isImportOpen && userId && (
+            {isImportOpen && userId && !home.isLoading && !home.failed && (
                 <DiscogsImportModal
-                    records={records}
+                    records={home.records}
                     userId={userId}
                     onClose={(refresh) => {
                         setIsImportOpen(false);
-                        if (refresh && viewingUserId === userId) fetchRecords(userId);
+                        if (refresh) {
+                            setIsSettingsOpen(false);
+                            home.reload();
+                        }
                     }}
                     onImported={(count) => {
                         setIsImportOpen(false);
+                        setIsSettingsOpen(false);
                         toast.success(`Imported ${count} record${count === 1 ? '' : 's'}! Cover art is on its way.`);
-                        if (viewingUserId === userId) fetchRecords(userId);
+                        home.reload();
                     }}
                 />
             )}
@@ -953,11 +909,8 @@ export const App: React.FC = () => {
                         setLoginStartsOnSignUp(false);
                     }}
                     onLogin={(user) => {
-                        setUserId(user.id);
-                        setIsLoggedIn(true);
-                        setCurrentUser(user);
+                        setCurrentUser(prev => prev ?? user);
                         setShowLoginModal(false);
-                        setViewingUserId(user.id);
                         toast.success(`Welcome back, ${user.username}!`);
                     }}
                 />

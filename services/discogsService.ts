@@ -9,12 +9,13 @@ const norm = (s: string) =>
         .replace(/[^a-z0-9]+/g, ' ')
         .trim();
 
-async function fetchCoverFromDiscogs(artist: string, title: string): Promise<string | null> {
+async function fetchCoverFromDiscogs(artist: string, title: string, signal?: AbortSignal): Promise<string | null> {
     try {
         // Fielded artist/release_title search — far more precise than the
         // free-text q search, which can return a different artist's album
         const res = await fetch(
-            `${API_BASE}/.netlify/functions/discogs-proxy?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(title)}`
+            `${API_BASE}/.netlify/functions/discogs-proxy?artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(title)}`,
+            { signal }
         );
 
         if (!res.ok) return null;
@@ -43,13 +44,14 @@ export async function getCoverUrl(
     albumId: string,
     artist: string,
     title: string,
-    existingCoverUrl?: string | null
+    existingCoverUrl?: string | null,
+    signal?: AbortSignal
 ): Promise<string | null> {
     if (existingCoverUrl) return existingCoverUrl;
 
-    const url = await fetchCoverFromDiscogs(artist, title);
+    const url = await fetchCoverFromDiscogs(artist, title, signal);
 
-    if (url) {
+    if (url && !signal?.aborted) {
         await supabase
             .from('albums')
             .update({ cover_url: url })
@@ -68,13 +70,16 @@ export async function saveSpineColor(albumId: string, spineColor: string): Promi
 
 export async function batchFetchCovers(
     albums: { id: string; artist: string; title: string; coverUrl?: string | null }[],
-    onUpdate: (id: string, url: string) => void
+    onUpdate: (id: string, url: string) => Promise<void>,
+    signal: AbortSignal
 ): Promise<void> {
     const missing = albums.filter((a) => !a.coverUrl);
 
     for (const album of missing) {
-        const url = await getCoverUrl(album.id, album.artist, album.title, album.coverUrl);
-        if (url) onUpdate(album.id, url);
+        if (signal.aborted) return;
+        const url = await getCoverUrl(album.id, album.artist, album.title, album.coverUrl, signal);
+        if (signal.aborted) return;
+        if (url) void onUpdate(album.id, url).catch(console.error);
         // Discogs allows 60 req/min and each lookup can cost two calls
         // (search + master) — pace for large post-import backfills
         await new Promise((r) => setTimeout(r, 2000));
